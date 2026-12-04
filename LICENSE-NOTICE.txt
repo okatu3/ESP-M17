@@ -1,0 +1,8 @@
+This repository contains original M17 code plus build files. It does not bundle Codec 2.
+
+Codec 2 (built separately and linked statically by m17_pc, m17_modem and taikou-test1-1):
+  https://github.com/drowe67/codec2   tag 1.2.0
+  License: LGPL-2.1 (full text: m17_pc/LICENSE-codec2.txt).
+  When you distribute a binary, include this notice and where to get the Codec 2 source.
+
+M17 protocol specification: https://spec.m17project.org/
