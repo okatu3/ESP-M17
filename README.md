@@ -15,6 +15,7 @@ FM 無線機と PC で使う、**M17**（オープンな規格のデジタル音
 | `m17_modem/esp32/` | **ESP32-A1S (ES8388)** modem: plugs into an FM radio's 9600 bps DATA port. FM 無線機のデータ端子につなぐモデム | same |
 | `m17_modem/pc/` | Air-side checks and loop-back test (`m17_rf_test`) | same |
 | `taikou-test1-1/` | Two IC-705s into dummy loads: measures the TX audio path, builds the TX equalizer | [taikou-test1-1/README.md](taikou-test1-1/README.md) |
+| `bin/m17_pc/` | **Prebuilt** m17_pc for Windows x64 (no build needed). ビルド済みの m17_pc | [bin/m17_pc/README.md](bin/m17_pc/README.md) |
 | `docs/m17/` | Wiring of the radio DATA port. 配線図 | — |
 
 Transmit paths: today an FM radio driven through its DATA port (ESP32-A1S or the PC sound card).
