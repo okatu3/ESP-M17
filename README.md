@@ -6,6 +6,11 @@ with no patented vocoder (no AMBE) and no vendor parts.
 FM 無線機と PC で使う、**M17**（オープンな規格のデジタル音声。声は **Codec 2**、電波は 4 値 FSK）の実装です。
 特許のある方式（AMBE）や、他社の部品は使っていません。
 
+## Download / ダウンロード
+
+Windows 64-bit package (with Japanese manual PDF): [release/m17_pc/](release/m17_pc/README.md)
+— [m17_pc_win64_20261205.zip](https://github.com/okatu3/ESP-M17/raw/main/release/m17_pc/m17_pc_win64_20261205.zip) ・ [m17_pc_manual_ja.pdf](https://github.com/okatu3/ESP-M17/raw/main/release/m17_pc/m17_pc_manual_ja.pdf)
+
 ## Parts / 部品
 
 | Folder | What it is | Manual |
