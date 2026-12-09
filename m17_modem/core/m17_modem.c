@@ -68,6 +68,8 @@ int m17_mod(m17_mod_t *m, const int8_t *sym, int n, int16_t *out)
 /* ------------------------------------------------------------------ demodulator */
 static int8_t P_LSF[8], P_STR[8], P_PKT[8], P_BERT[8], P_EOT[8];
 
+#define DCD_HANG (M17_SPS * 2 * M17_SYMS_PER_FRAME)   /* 80 ms */
+
 void m17_demod_init(m17_demod_t *d, m17_frame_cb cb, void *ctx)
 {
     memset(d, 0, sizeof(*d));
@@ -302,6 +304,40 @@ static bool emit_frame(m17_demod_t *d, bool from_search)
     return true;
 }
 
+/* A preamble (+3 -3 ... for 192 symbols) ends at sample "at": the last PRE_SYMS symbols alternate. 32 symbols, so that
+ * receiver noise (squelch open) almost never looks like one (8 would: dozens of times a second). */
+#define PRE_SYMS 32
+static bool preamble(const m17_demod_t *d, uint64_t at)
+{
+    float m = 0, c = 0, e = 0;
+    for (int k = 0; k < PRE_SYMS; ++k) {
+        float v = Y(d, at - (uint64_t)(M17_SPS * k));
+        m += v;
+        c += (k & 1) ? -v : v;
+        e += v * v;
+    }
+    m /= PRE_SYMS;
+    e -= PRE_SYMS * m * m;                             /* the mean (DC) removed; the pattern itself has none */
+    if (e < 1e-6f) {
+        return false;
+    }
+    float r = fabsf(c) / sqrtf(e * PRE_SYMS);          /* normalized correlation, |r| <= 1 */
+    float g = fabsf(c) / (PRE_SYMS * 3.0f);            /* signal per symbol unit */
+    return r > d->thr_search && g >= d->min_gain;
+}
+
+static inline void dcd_mark(m17_demod_t *d, uint64_t now, uint64_t hang)
+{
+    if (now + hang > d->dcd_until) {
+        d->dcd_until = now + hang;
+    }
+}
+
+bool m17_demod_dcd(const m17_demod_t *d)
+{
+    return d->n < d->dcd_until;
+}
+
 void m17_demod_push(m17_demod_t *d, const int16_t *x, int n)
 {
     for (int i = 0; i < n; ++i) {
@@ -321,7 +357,11 @@ void m17_demod_push(m17_demod_t *d, const int16_t *x, int n)
         switch (d->state) {
         case 0: {                                      /* search any sync burst */
             if (now < d->holdoff) {
+                dcd_mark(d, now, DCD_HANG);            /* rest of an EoT */
                 break;
+            }
+            if (now % (M17_SPS / 2) == 0 && preamble(d, now)) {   /* 2 checks a symbol */
+                dcd_mark(d, now, DCD_HANG);
             }
             m17_frame_t t = M17_FR_LSF;                /* LSF or stream: decided by decoding */
             float cov;
@@ -335,7 +375,7 @@ void m17_demod_push(m17_demod_t *d, const int16_t *x, int n)
                 }
             }
             if (s > d->thr_search && fabsf(g) >= d->min_gain && fabsf(dc) < 3.0f * fabsf(g)) {
-                d->state = 1;
+                d->state = 1;                          /* noise finds bursts too: DCD only once it decodes */
                 d->best = cov;
                 d->best_at = now;
                 d->type = t;
@@ -360,6 +400,9 @@ void m17_demod_push(m17_demod_t *d, const int16_t *x, int n)
         case 2:                                        /* wait for the 184 payload symbols */
             if (now >= d->sync_at + (uint64_t)(M17_SPS * (M17_SYMS_PER_FRAME - M17_SYNC_SYMS)) + 3) {   /* +3: interpolation */
                 d->state = emit_frame(d, d->from_search) ? 3 : 0;
+                if (d->state == 3) {
+                    dcd_mark(d, now, DCD_HANG);        /* a frame: the next one (or an EoT) follows */
+                }
                 d->from_search = false;
             }
             break;

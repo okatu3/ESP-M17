@@ -330,7 +330,7 @@ static void age(char *out, size_t n, uint32_t s)
 
 static void draw_home(void)
 {
-    put(0, "M17 %-9s %s", S.call, S.tx ? "  TX" : (S.rx ? "  RX" : ""));
+    put(0, "M17 %-9s %s", S.call, S.tx ? "  TX" : (S.rx ? "  RX" : (S.busy ? " BSY" : "")));
     put(1, "%s", mode_name(S.mode));
     put(2, "To %s%s", S.dst, S.dst_once ? " (next)" : "");
     if (S.mode == UI_MODE_DIRECT) {

@@ -33,6 +33,8 @@
  *     calls on the radio, with our callsign as source (--relay-keep-src: the caller's).
  *     HOST "-": start unlinked. Calls heard on the radio to "M17-XXX A" link (name looked up in --hosts FILE,
  *     default hosts\M17Hosts.txt next to the program), "UNLINK", "ECHO", "INFO"; --no-commands, --no-answers
+ *     Listen before talk: relays to the radio and answers wait while another station is on the channel;
+ *     --busy-lock: our own transmission (--tx-wav / --tx-mic) does too.
  *     --test-rf WAV:CALL:S[:DEST]  with --loop: CALL calls DEST on the radio channel S s after the start (tests,
  *                        up to 6 times)
  *   m17_cli -l           list microphones and speakers
@@ -121,7 +123,7 @@ int main(int argc, char **argv)
                         "   or: m17_cli parrot CALLSIGN [same options]   (built-in test reflector on 127.0.0.1)\n"
                         "   or: m17_cli radio CALLSIGN [same options] [--rin N] [--rout N] [--ptt COM5:rts|dtr|civ]\n"
                         "       [--civ-addr A4] [--civ-baud 115200] [--tx-level dBFS] [--tx-delay MS] [--tx-invert]\n"
-                        "       [--loop [--loop-snr dB] [--loop-voice-band]]   (a radio on the sound card; --loop: tests)\n"
+                        "       [--loop [--loop-snr dB] [--loop-voice-band]] [--busy-lock]   (a radio on the sound card; --loop: tests)\n"
                         "   or: m17_cli HOST CALLSIGN --relay [radio options] [--relay-to-radio] [--relay-keep-src]\n"
                         "       [--no-relay-to-net] [--hosts FILE] [--no-commands] [--no-answers]\n"
                         "       [--test-rf WAV:CALL:SECONDS[:DEST]]   (relay between a radio and a reflector; HOST - = none)\n"
@@ -198,6 +200,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--hosts")) { snprintf(c.hosts_file, sizeof(c.hosts_file), "%s", v); ++i; }
         else if (!strcmp(a, "--no-commands")) { c.gw_commands = false; }
         else if (!strcmp(a, "--no-answers")) { c.gw_replies = false; }
+        else if (!strcmp(a, "--busy-lock")) { c.busy_lock = true; }
         else if (!strcmp(a, "--test-rf") && c.test_rf_n < 6) {   /* WAV[:CALL[:SECONDS[:DEST]]] */
             char w[260] = "", call[16] = "", at[16] = "", dst[16] = "";
             snprintf(w, sizeof(w), "%s", v);
