@@ -63,6 +63,8 @@ static void write_wav(const char *path, const int16_t *x, int n, int rate)
 static uint32_t lcg = 12345;
 static uint32_t rnd(void) { lcg = lcg * 1103515245u + 12345u; return lcg >> 8; }
 
+static void dcd_checks(const uint8_t *lsf);
+
 static void unit_checks(void)
 {
     /* Golay: rows of the spec's P matrix are the check+parity bits of single data bits (MSB first) */
@@ -175,6 +177,81 @@ static void unit_checks(void)
         }
         CHECK(okn >= 285, "stream frame with 8 random hard bit errors: FN, last bit, payload, LICH ok in %d / 300", okn);
     }
+    dcd_checks(lsf);
+}
+
+/* ------------------------------------------------------------------ data carrier detect */
+static void dcd_nop(void *ctx, const m17_sync_info_t *in, const uint16_t *soft) { (void)ctx; (void)in; (void)soft; }
+
+static double gauss(void)
+{
+    double u = (rnd() + 1.0) / 16777217.0, v = (rnd() + 1.0) / 16777217.0;
+    return sqrt(-2 * log(u)) * cos(2 * M_PI * v);
+}
+
+/* Pushes n samples (48 kHz) and returns the fraction of 10 ms blocks with DCD on; first, last: block indexes */
+static double dcd_run(m17_demod_t *d, const int16_t *x, int n, int *first, int *last)
+{
+    int on = 0, blocks = 0;
+    *first = *last = -1;
+    for (int i = 0; i + 480 <= n; i += 480, ++blocks) {
+        m17_demod_push(d, x + i, 480);
+        if (m17_demod_dcd(d)) {
+            ++on;
+            if (*first < 0) *first = blocks;
+            *last = blocks;
+        }
+    }
+    return blocks ? (double)on / blocks : 0;
+}
+
+static void dcd_checks(const uint8_t *lsf)
+{
+    printf("  data carrier detect\n");
+    m17_mod_t mod;
+    m17_mod_init(&mod, 12000);
+    m17_demod_t *d = malloc(sizeof(*d));
+    int16_t *x = calloc(48000 * 4, 2);
+    int first, last;
+    /* 1. receiver noise (squelch open), loud: never busy */
+    for (int i = 0; i < 48000 * 4; ++i) x[i] = (int16_t)(6000 * gauss());
+    m17_demod_init(d, dcd_nop, NULL);
+    double f = dcd_run(d, x, 48000 * 4, &first, &last);
+    printf("      4 s of noise: busy %.1f %% of the time\n", 100 * f);
+    CHECK(f == 0, "noise alone is not a busy channel");
+    /* 2. a call: 200 ms nothing, preamble, LSF, 25 frames, EoT, 500 ms nothing */
+    int8_t sym[192];
+    int k = 0;
+    memset(x, 0, 48000 * 4 * 2);
+    k += 9600;
+    m17_rf_preamble(sym); k += m17_mod(&mod, sym, 192, x + k);
+    int t_pre = k;
+    m17_rf_lsf_frame(lsf, sym); k += m17_mod(&mod, sym, 192, x + k);
+    uint8_t pl[16] = { 0 };
+    for (int fn = 0; fn < 25; ++fn) {
+        m17_rf_stream_frame(lsf, (uint16_t)fn, fn == 24, pl, sym);
+        k += m17_mod(&mod, sym, 192, x + k);
+    }
+    m17_rf_eot(sym); k += m17_mod(&mod, sym, 192, x + k);
+    int t_end = k;
+    int8_t z[480] = { 0 };
+    k += m17_mod(&mod, z, 240, x + k);                    /* 500 ms of silence (filter tail) */
+    for (int i = 0; i < k; ++i) x[i] = (int16_t)(x[i] + 300 * gauss());
+    m17_demod_init(d, dcd_nop, NULL);
+    dcd_run(d, x, k, &first, &last);
+    printf("      call 200..%d ms (preamble ends %d ms): busy from block %d to %d (10 ms blocks)\n", t_end / 48,
+           t_pre / 48, first, last);
+    CHECK(first >= 20 && first * 480 <= t_pre, "busy starts during the preamble");
+    CHECK(last * 480 >= t_end && last * 480 <= t_end + 48 * 150, "busy until the EoT, off within 150 ms after it");
+    /* 3. joining in the middle of a call (no preamble, no LSF): busy once frames decode. The search can lock on a
+     *    false burst in the payload first (it is dropped after the frame fails to decode), so allow 5 frames */
+    m17_demod_init(d, dcd_nop, NULL);
+    int from = t_pre + 192 * 10 * 6;                      /* 5 frames in */
+    dcd_run(d, x + from, k - from, &first, &last);
+    printf("      joined mid-call: busy from block %d\n", first);
+    CHECK(first >= 0 && first <= 20, "joined mid-call: busy within 200 ms");
+    free(x);
+    free(d);
 }
 
 /* ------------------------------------------------------------------ end to end */

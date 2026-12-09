@@ -217,6 +217,8 @@ static struct {
     uint16_t up_sid, up_fn;
     unsigned up_packets;
     bool down;                            /* this call: reflector -> radio */
+    bool down_wait;                       /* ... waiting for the channel to clear before keying */
+    uint8_t down_lsf[M17_LSF_BYTES];
     uint16_t down_fn;
     unsigned down_packets;
     double start;
@@ -410,6 +412,12 @@ static void gw_start(const m17_stream_t *s, bool from_rf, double t)
     } else if (!from_rf && s_cfg.gw_net_to_rf) {
         uint8_t lsf[M17_LSF_BYTES];
         make_lsf(s->dst, s_cfg.gw_keep_src ? s->src : s_cfg.callsign, s->type, lsf);
+        if (radio_busy(s_radio)) {            /* another station is on the channel: do not key over it */
+            memcpy(G.down_lsf, lsf, sizeof(lsf));
+            G.down_wait = true;
+            logf_("    relay: reflector -> radio waits, the channel is in use");
+            return;
+        }
         radio_tx_begin_ex(s_radio, lsf, s_cfg.gw_cushion_ms);
         G.down = true;
         logf_("    relay: reflector -> radio (transmitting as %s)", s_cfg.gw_keep_src ? s->src : s_cfg.callsign);
@@ -426,6 +434,10 @@ static void gw_stop(const char *why)
         snprintf(C.caller, sizeof(C.caller), "%s", R.call);
         G.cmd = GC_NONE;
         return;
+    }
+    if (G.down_wait) {
+        logf_("    relay: not transmitted on the radio%s, the channel stayed in use", why);
+        G.down_wait = false;
     }
     static const uint8_t zero[16];
     uint8_t sil[16];
@@ -462,6 +474,18 @@ static void gw_packet(const m17_stream_t *s, double t)
             C.type = s->type;
         }
         return;
+    }
+    if (G.down_wait) {
+        if (radio_busy(s_radio)) {
+            if (s->last) {
+                gw_stop("");
+            }
+            return;
+        }
+        G.down_wait = false;                  /* clear now: key, the call goes on from here (LSF first) */
+        radio_tx_begin_ex(s_radio, G.down_lsf, s_cfg.gw_cushion_ms);
+        G.down = true;
+        logf_("    relay: the channel is clear, reflector -> radio from %.1f s into the call", (t - G.start) / 1000.0);
     }
     if (!G.up && !G.down) {
         return;
@@ -760,6 +784,12 @@ static void radio_events(double t)
 {
     radio_evt_t ev[16];
     int n = radio_poll(s_radio, ev, 16);
+    bool busy = radio_busy(s_radio);
+    if (busy != s_st.busy) {
+        EnterCriticalSection(&s_cs);
+        s_st.busy = busy;
+        LeaveCriticalSection(&s_cs);
+    }
     for (int i = 0; i < n; ++i) {
         const radio_evt_t *e = &ev[i];
         /* our own transmission: in relay mode never relayed again (the loopback only counts it as a check) */
@@ -952,7 +982,7 @@ static void gw_service(double t, me_link_t *link, double *t_conn, unsigned *trie
         }
     }
 
-    if (C.reply && t >= C.reply_at && !R.active && !T.active && !radio_keyed(s_radio)) {
+    if (C.reply && t >= C.reply_at && !R.active && !T.active && !radio_keyed(s_radio) && !radio_busy(s_radio)) {
         if (s_cfg.gw_replies) {
             reply_send_now();
         } else {
@@ -1165,6 +1195,10 @@ static DWORD WINAPI run(LPVOID arg)
             if ((!mic && !s_wav_pcm) || (link != ML_UP && !s_radio)) {
                 InterlockedExchange(&s_ptt, 0);
                 want = false;
+            } else if (s_cfg.busy_lock && radio_busy(s_radio)) {
+                InterlockedExchange(&s_ptt, 0);   /* busy lock: press again once the channel is clear */
+                want = false;
+                logf_("[W] the channel is in use: not transmitting (busy lock)");
             } else {
                 tx_start(t);
                 if (mic) {

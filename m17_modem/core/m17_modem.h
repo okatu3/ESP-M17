@@ -54,9 +54,13 @@ typedef struct {
     float min_gain;          /* filtered signal per symbol unit needed to accept a burst (default 100) */
     bool from_search;        /* the burst being collected was found by searching (must decode) */
     int polarity;            /* +1 normal, -1 inverted: learned from the first frame that decodes */
+    uint64_t dcd_until;      /* channel in use (data carrier detect) until this sample */
     m17_frame_cb cb;
     void *ctx;
 } m17_demod_t;
 
 void m17_demod_init(m17_demod_t *d, m17_frame_cb cb, void *ctx);
 void m17_demod_push(m17_demod_t *d, const int16_t *x, int n);
+/* Data carrier detect: true while an M17 signal is on the channel: a preamble (+3 -3 ...), a sync burst, frames being
+ * followed, or an EoT, and for 80 ms after the last of them. Use it to wait before transmitting (listen before talk). */
+bool m17_demod_dcd(const m17_demod_t *d);

@@ -91,6 +91,9 @@ void radio_tx_begin_ex(radio_t *r, const uint8_t lsf[M17_LSF_BYTES], unsigned ex
 void radio_tx_frame(radio_t *r, uint16_t fn, bool last, const uint8_t payload[16]);
 void radio_tx_end(radio_t *r);                                  /* EoT; unkeys once it has been played */
 bool radio_keyed(const radio_t *r);
+/* another station is on the channel (an M17 preamble, frames or EoT heard in the last 80 ms; never while we transmit).
+ * Listen before talk: the relay and the answers wait for it to clear (m17_demod_dcd) */
+bool radio_busy(const radio_t *r);
 bool radio_full_duplex(const radio_t *r);                       /* loopback: receive while transmitting */
 
 /* loopback tests: another station on the channel (symbols are modulated and mixed into the input, unkeyed) */

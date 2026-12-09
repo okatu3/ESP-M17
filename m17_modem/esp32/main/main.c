@@ -20,6 +20,9 @@
  *                transmit, like KEY1 (kept; "pttin 0" = off)
  *   tot S        transmit time-out: a held PTT ("t", KEY1, pttin) stops after S seconds and must be released before
  *                the next transmission (kept; default 180, "tot 0" = off)
+ *   bsy [on|off] listen before talk: relay commands and "tx N" wait while another station is on the channel (an M17
+ *                preamble, frames or EoT heard in the last 80 ms); "bsy on" also blocks the PTT then (busy lock;
+ *                press again once the channel is clear). Kept; default off (the PTT always transmits)
  * Front panel (ui.c): a menu for a rotary encoder and a 21 x 8 character screen; until they are fitted, the serial
  * console drives it: r / l (turn), p (push), b (long push), "ui" prints the screen, "ui auto" on every change.
  * Tasks: audio (core 0: I2S, resampling, modulator output, demodulator), codec (core 1: Codec 2, framing), ui. */
@@ -89,6 +92,9 @@ static int s_ptt_delay_ms = 150;                  /* radio key-up time before th
 static int s_ptt_hang_ms = 150;                   /* keep the radio keyed after the last symbol */
 static int s_pttin_gpio;                          /* external PTT switch input, active low; 0 = off (the default) */
 static int s_tot_s = 180;                         /* transmit time-out in seconds, 0 = off */
+static volatile bool s_busy;                      /* another station is on the channel (demodulator DCD) */
+static bool s_busy_lock;                          /* "bsy on": the PTT does not transmit while s_busy */
+static bool s_busy_held;                          /* the PTT was pressed while busy: ignored until released */
 
 /* GPIOs free on the ES8388 audio kit and safe as an output: not I2S (0 25 26 27 35), I2C (32 33), the speaker
  * amplifier (21), KEY1 (36), input-only pins (34-39), UART (1 3), flash/PSRAM (6-11 16 17) or strapping pins that
@@ -147,6 +153,9 @@ static void settings_load(void)
         if (nvs_get_i32(h, "tot", &v) == ESP_OK && v >= 0 && v <= 600) {
             s_tot_s = (int)v;
         }
+        if (nvs_get_i32(h, "bsy", &v) == ESP_OK) {
+            s_busy_lock = v != 0;
+        }
         n = sizeof(s_refl);
         nvs_get_str(h, "refl", s_refl, &n);
         n = sizeof(s_relay_call);
@@ -174,6 +183,7 @@ static void settings_save(void)
         nvs_set_i32(h, "ptth", s_ptt_hang_ms);
         nvs_set_i32(h, "pttin", s_pttin_gpio);
         nvs_set_i32(h, "tot", s_tot_s);
+        nvs_set_i32(h, "bsy", s_busy_lock ? 1 : 0);
         nvs_set_str(h, "refl", s_refl);
         nvs_set_str(h, "relay", s_relay_call);
         nvs_commit(h);
@@ -353,6 +363,7 @@ static void demod_task(void *arg)
         uint32_t n = ring_get(&s_line48, x, BLK);
         if (n) {
             m17_demod_push(&s_demod, x, (int)n);
+            s_busy = m17_demod_dcd(&s_demod);     /* read by the codec task: a bool, not the 64-bit counters */
         } else {
             vTaskDelay(pdMS_TO_TICKS(2));
         }
@@ -754,8 +765,27 @@ static void codec_task(void *arg)
             s_tot_lock = false;                   /* released after a time-out: the next press transmits again */
             printf("PTT released, ready\n");
         }
-        key = !s_tot_lock && (key || ext || s_ptt_req);   /* held PTT: KEY1, the external switch or "t" */
+        if (s_busy_held && !key && !ext && !s_ptt_req) {
+            s_busy_held = false;
+        }
+        key = !s_tot_lock && !s_busy_held && (key || ext || s_ptt_req);   /* held PTT: KEY1, the external switch or "t" */
         bool want = key || s_tx_test_frames > 0;
+        if (want && !s_tx_active && s_busy) {     /* listen before talk */
+            static int64_t said;
+            int64_t now = esp_timer_get_time();
+            if (key && s_busy_lock) {
+                s_busy_held = true;               /* busy lock: release the PTT and press again once it is clear */
+                s_ptt_req = false;
+                key = false;
+                printf("channel in use: PTT ignored (busy lock)\n");
+            } else if (!key && now - said > 2000000) {
+                said = now;
+                printf("channel in use: the %s waits\n", s_cmd_dst[0] ? "command" : "test transmission");
+            }
+            if (!key) {
+                want = false;                     /* a command or "tx N" goes once the channel is clear */
+            }
+        }
         if (want && !s_tx_active) {
             tx_start();
         }
@@ -824,6 +854,7 @@ void app_status(ui_status_t *u)
     u->mode = s_mode;
     u->tx = s_tx_active;
     u->rx = R.active && !R.self;
+    u->busy = s_busy && !s_tx_active;
     snprintf(u->rx_src, sizeof(u->rx_src), "%s", R.src);
     snprintf(u->rx_dst, sizeof(u->rx_dst), "%s", R.dst);
     u->rx_evm = s_rx_evm;
@@ -969,7 +1000,7 @@ static void ui_task(void *arg)
             continue;
         }
         uint32_t h = (uint32_t)s_tx_active | (uint32_t)(R.active && !R.self) << 1 | (uint32_t)s_cmd_pending << 2 |
-                     (uint32_t)s_heard_n << 3;
+                     (uint32_t)s_heard_n << 3 | (uint32_t)(s_busy && !s_tx_active) << 12;
         for (const char *c = s_relay_state; *c; ++c) {
             h = h * 31u + (uint8_t)*c;
         }
@@ -1014,6 +1045,8 @@ static void status(void)
     } else {
         printf(", time-out off\n");
     }
+    printf("channel %s; busy lock %s (commands always wait for a clear channel)\n", s_busy ? "IN USE" : "clear",
+           s_busy_lock ? "on: the PTT does not transmit while it is in use" : "off");
     printf("mic %.1f dBFS, line in %.1f dBFS, TX %s, RX %s, polarity learned %+d, frames dropped %u\n", s_mic_dbfs,
            s_line_dbfs, s_tx_active ? "on" : "off", R.active ? "on" : "off", s_demod.polarity,
            (unsigned)s_frames_dropped);
@@ -1212,6 +1245,17 @@ static void console_task(void *arg)
             } else {
                 printf("PTT switch input off (KEY1 only); \"pttin 23\" turns it on\n");
             }
+        } else if (!strcmp(line, "bsy") || !strncmp(line, "bsy ", 4)) {
+            if (!strcmp(line + 3, " on")) {
+                s_busy_lock = true;
+                settings_save();
+            } else if (!strcmp(line + 3, " off")) {
+                s_busy_lock = false;
+                settings_save();
+            } else if (line[3]) {
+                printf("bsy on | bsy off\n");
+            }
+            printf("channel %s; busy lock %s (saved)\n", s_busy ? "IN USE" : "clear", s_busy_lock ? "on" : "off");
         } else if (!strcmp(line, "tot") || !strncmp(line, "tot ", 4)) {
             int v = s_tot_s;
             if (line[3] && sscanf(line + 4, "%d", &v) == 1) {

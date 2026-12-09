@@ -563,7 +563,7 @@ static void wput_int(const wchar_t *key, int v)
 }
 
 enum { RD_IN = 300, RD_OUT, RD_PTT, RD_PORT, RD_ADDR, RD_BAUD, RD_LEVEL, RD_DELAY, RD_INV, RD_N2R, RD_KEEP, RD_CMD,
-       RD_USB, RD_FLOOR, RD_PGAIN, RD_TXEQ, RD_RXEQ };
+       RD_BUSY, RD_USB, RD_FLOOR, RD_PGAIN, RD_TXEQ, RD_RXEQ };
 static struct {
     HWND wnd;
     bool done, ok;
@@ -633,7 +633,7 @@ static void radio_settings(void)
     }
     radio_cfg_t c;
     radio_cfg_from_ini(&c);
-    RECT pr, r = { 0, 0, S(520), S(662) };
+    RECT pr, r = { 0, 0, S(520), S(688) };
     GetWindowRect(s_wnd, &pr);
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
     AdjustWindowRect(&r, style, FALSE);
@@ -721,6 +721,10 @@ static void radio_settings(void)
     HWND cmd = rd_add(L"BUTTON", L"無線機からの操作を受け付け、返事を送信する（宛先 M17-XXX A・UNLINK など）",
                       BS_AUTOCHECKBOX | WS_TABSTOP, 12, y, 496, 24, RD_CMD);
     SendMessageW(cmd, BM_SETCHECK, rini(L"relay_commands", 1) ? BST_CHECKED : 0, 0);
+    y += 26;
+    HWND busy = rd_add(L"BUTTON", L"他局が送信中は、PTT を押しても送信しない（中継と返事は、いつも空くまで待ちます）",
+                       BS_AUTOCHECKBOX | WS_TABSTOP, 12, y, 496, 24, RD_BUSY);
+    SendMessageW(busy, BM_SETCHECK, rini(L"busy_lock", 0) ? BST_CHECKED : 0, 0);
     y += 34;
     rd_add(L"STATIC",
            L"マイク端子・スピーカー端子では通りません（300 Hz〜3 kHz の帯域では復調できないことを試験で確認）。"
@@ -769,6 +773,7 @@ static void radio_settings(void)
         wput_int(L"relay_to_radio", SendMessageW(n2r, BM_GETCHECK, 0, 0) == BST_CHECKED);
         wput_int(L"relay_keep_src", SendMessageW(keep, BM_GETCHECK, 0, 0) == BST_CHECKED);
         wput_int(L"relay_commands", SendMessageW(cmd, BM_GETCHECK, 0, 0) == BST_CHECKED);
+        wput_int(L"busy_lock", SendMessageW(busy, BM_GETCHECK, 0, 0) == BST_CHECKED);
         append_logw(L"無線機の設定を保存しました");
     }
     EnableWindow(s_wnd, TRUE);
@@ -935,6 +940,7 @@ static void do_connect(void)
         c.gw_keep_src = rini(L"relay_keep_src", 0) != 0;
         c.gw_cushion_ms = (unsigned)rini(L"relay_cushion_ms", 200);
         c.gw_commands = c.gw_replies = rini(L"relay_commands", 1) != 0;
+        c.busy_lock = rini(L"busy_lock", 0) != 0;
         {
             wchar_t hp[MAX_PATH];
             hosts_path(hp);
@@ -1092,6 +1098,8 @@ static void update_status(void)
     } else if (st.link == ML_UP) {
         if (st.rx) {
             wcscpy(t, L"受信中");
+        } else if (st.busy) {
+            wcscpy(t, L"他局が送信中");
         } else if (!strcmp(st.reflector, "RADIO")) {
             wcscpy(t, L"無線機  待受");
         } else if (st.radio_up) {

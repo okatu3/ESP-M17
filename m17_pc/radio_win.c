@@ -458,6 +458,11 @@ bool radio_keyed(const radio_t *r)
     return r->keyed;
 }
 
+bool radio_busy(const radio_t *r)
+{
+    return r && !r->keyed && m17_demod_dcd(&r->dem);
+}
+
 bool radio_full_duplex(const radio_t *r)
 {
     return r->loop;

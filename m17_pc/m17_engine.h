@@ -38,6 +38,9 @@ typedef struct {
      *   (the call is played back), "INFO" / "I" (where we are linked). Such calls are not relayed. The answer is a
      *   short transmission whose destination field says the result ("M17-XXX A", "UNLINKED", "LINK FAIL") */
     bool gw_commands;              /* default on */
+    /* listen before talk: reflector -> radio relays and the answers always wait while another station is on the
+     * channel (radio_busy). busy_lock: our own PTT does too (default off: PTT always transmits) */
+    bool busy_lock;
     bool gw_replies;               /* answers and echoes are transmitted (default on) */
     char hosts_file[260];          /* "NAME HOST [PORT]" lines, e.g. hosts\M17Hosts.txt */
     /* loopback tests: other stations call on the radio channel */
@@ -63,6 +66,7 @@ typedef struct {
     uint32_t gw_up_calls, gw_down_calls;   /* calls relayed radio -> reflector / reflector -> radio */
     char reflector[M17_CALL_LEN];  /* callsign the reflector gives in PING, e.g. "M17-XXX" */
     bool tx, rx;
+    bool busy;                     /* radio: another station is on the channel */
     float tx_seconds;
     char rx_call[M17_CALL_LEN], rx_dest[M17_CALL_LEN], rx_type[6];
     float mic_dbfs, rx_dbfs;       /* level of the last 20 ms, -99 = silence */
