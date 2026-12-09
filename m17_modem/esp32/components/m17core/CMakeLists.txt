@@ -2,6 +2,6 @@
 set(CORE "${CMAKE_CURRENT_LIST_DIR}/../../../core")
 set(PCDIR "${CMAKE_CURRENT_LIST_DIR}/../../../../m17_pc")
 idf_component_register(
-    SRCS "${CORE}/m17_rf.c" "${CORE}/m17_modem.c" "${PCDIR}/m17.c"
+    SRCS "${CORE}/m17_rf.c" "${CORE}/m17_modem.c" "${CORE}/m17_packet.c" "${PCDIR}/m17.c"
     INCLUDE_DIRS "${CORE}" "${PCDIR}")
 target_compile_options(${COMPONENT_LIB} PRIVATE -O2)

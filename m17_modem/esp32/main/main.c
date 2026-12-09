@@ -20,12 +20,15 @@
  *                transmit, like KEY1 (kept; "pttin 0" = off)
  *   tot S        transmit time-out: a held PTT ("t", KEY1, pttin) stops after S seconds and must be released before
  *                the next transmission (kept; default 180, "tot 0" = off)
+ *   sms DEST TEXT  send a text message (M17 packet, SMS; up to 200 bytes) to DEST ("@ALL", a callsign) once the
+ *                channel is clear; text messages heard are printed ("MSG ...") and shown on the front panel
  *   bsy [on|off] listen before talk: relay commands and "tx N" wait while another station is on the channel (an M17
  *                preamble, frames or EoT heard in the last 80 ms); "bsy on" also blocks the PTT then (busy lock;
  *                press again once the channel is clear). Kept; default off (the PTT always transmits)
  * Front panel (ui.c): a menu for a rotary encoder and a 21 x 8 character screen; until they are fitted, the serial
  * console drives it: r / l (turn), p (push), b (long push), "ui" prints the screen, "ui auto" on every change.
  * Tasks: audio (core 0: I2S, resampling, modulator output, demodulator), codec (core 1: Codec 2, framing), ui. */
+#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,6 +53,7 @@
 #include "es8388.h"
 #include "m17.h"
 #include "m17_modem.h"
+#include "m17_packet.h"
 #include "m17_rf.h"
 #include "ui.h"
 
@@ -545,6 +549,63 @@ static void tx_start(void)
            s_cmd_dst[0] ? "  (command)" : (s_tx_test_frames >= 0 ? "  (test)" : ""));
 }
 
+/* ---- text messages (M17 packet mode, SMS) */
+#define SMS_MAX 200                               /* keeps a transmission inside the 1 s TX ring */
+static volatile bool s_sms_pending;               /* "sms": waiting for a clear channel */
+static char s_sms_dst[10], s_sms_text[SMS_MAX + 1];
+static struct {
+    bool in;                                      /* frames of a packet follow a packet-mode LSF */
+    m17_pkt_rx_t rx;
+    char src[10], dst[10];
+} P;
+static char s_msg_src[10], s_msg_text[64];
+static int64_t s_msg_us;
+
+/* the whole packet at once: key, preamble, LSF (packet mode), frames, EoT; the PTT drops when it has gone out */
+static void tx_packet(void)
+{
+    static uint8_t lsf[M17_LSF_BYTES], pkt[M17_PKT_MAX];
+    int len = m17_pkt_build(M17_PKT_TYPE_SMS, (const uint8_t *)s_sms_text, (int)strlen(s_sms_text) + 1, pkt);
+    memset(lsf, 0, sizeof(lsf));
+    m17_encode_call(s_sms_dst, lsf);
+    m17_encode_call(s_call, lsf + 6);
+    uint16_t type = (uint16_t)(M17_LSF_TYPE_PACKET | (s_can & 15) << 7);
+    lsf[12] = (uint8_t)(type >> 8);
+    lsf[13] = (uint8_t)type;
+    uint16_t crc = m17_crc(lsf, 28);
+    lsf[28] = (uint8_t)(crc >> 8);
+    lsf[29] = (uint8_t)crc;
+    m17_mod_init(&s_mod, 32767.0f * powf(10.0f, s_tx_dbfs / 20.0f));
+    if (s_ptt_gpio > 0) {
+        bool was = s_ptt_on;
+        ptt_set(true);
+        if (!was) {
+            static const int16_t z[480];
+            for (int n = s_ptt_delay_ms * 48; n > 0; n -= 480) {
+                ring_put(&s_txbb, z, n < 480 ? (uint32_t)n : 480u);
+            }
+        }
+    }
+    int8_t sym[M17_SYMS_PER_FRAME];
+    m17_rf_preamble(sym);
+    tx_symbols(sym, M17_SYMS_PER_FRAME);
+    m17_rf_lsf_frame(lsf, sym);
+    tx_symbols(sym, M17_SYMS_PER_FRAME);
+    for (int i = 0; i < m17_pkt_frames(len); ++i) {
+        uint8_t d[25];
+        int n;
+        bool last;
+        m17_pkt_frame(pkt, len, i, d, &n, &last);
+        m17_rf_packet_frame(d, n, last, sym);
+        tx_symbols(sym, M17_SYMS_PER_FRAME);
+    }
+    m17_rf_eot(sym);
+    tx_symbols(sym, M17_SYMS_PER_FRAME);
+    s_tx_end_us = esp_timer_get_time();
+    printf("TX  message %s -> %s: %d bytes, %d frames\n", s_call, s_sms_dst, len - 3, m17_pkt_frames(len));
+    s_sms_pending = false;
+}
+
 static void tx_frame(const int16_t *pcm320, bool last)
 {
     uint8_t pl[16];
@@ -659,6 +720,13 @@ static void rx_frame(const frame_msg_t *m)
         m17_rx_info_t ri;
         if (m17_rf_decode_lsf(m->soft, l, &ri)) {
             rx_end(" (new LSF)");
+            if (m17_lsf_is_packet(l)) {           /* packet mode: frames of a packet follow */
+                P.in = !(s_tx_active || esp_timer_get_time() - s_tx_end_us < 500000);   /* not our own */
+                m17_pkt_rx_reset(&P.rx);
+                m17_decode_call(l, P.dst);
+                m17_decode_call(l + 6, P.src);
+                return;
+            }
             memset(&R, 0, sizeof(R));
             R.active = R.lsf_ok = true;
             R.self = s_tx_active || esp_timer_get_time() - s_tx_end_us < 500000;
@@ -672,6 +740,31 @@ static void rx_frame(const frame_msg_t *m)
             }
             printf("RX  %s -> %s  type %04X (%s)  gain %.0f%s\n", R.src, R.dst, R.type, m17_type_name(R.type),
                    in->gain, in->gain < 0 ? " inverted" : "");
+        }
+        return;
+    }
+    if (in->type == M17_FR_PACKET) {
+        if (!P.in) {
+            return;
+        }
+        m17_packet_frame_rx_t f;
+        m17_rf_decode_packet(m->soft, &f);
+        int k = m17_pkt_rx_push(&P.rx, f.data, f.n, f.last);
+        if (k == 0) {
+            return;
+        }
+        P.in = false;
+        static char text[M17_PKT_MAX];
+        if (k < 0) {
+            printf("RX  packet %s -> %s: broken (lost frame or CRC)\n", P.src, P.dst);
+        } else if (m17_pkt_sms_text(P.rx.buf, k, text, sizeof(text))) {
+            printf("MSG %s -> %s: %s\n", P.src, P.dst, text);
+            snprintf(s_msg_src, sizeof(s_msg_src), "%s", P.src);
+            snprintf(s_msg_text, sizeof(s_msg_text), "%.63s", text);
+            s_msg_us = esp_timer_get_time();
+            note_station(P.src, P.dst);
+        } else {
+            printf("RX  packet %s -> %s: type %02X, %d bytes\n", P.src, P.dst, P.rx.buf[0], k - 3);
         }
         return;
     }
@@ -789,6 +882,10 @@ static void codec_task(void *arg)
         if (want && !s_tx_active) {
             tx_start();
         }
+        if (s_sms_pending && !want && !s_tx_active && !s_busy && !(R.active && !R.self) &&
+            ring_count(&s_txbb) == 0) {
+            tx_packet();                          /* a text message, once the channel is clear */
+        }
         if (s_tx_active) {
             while (ring_count(&s_mic8) >= 320 && (key || s_tx_test_frames > 0)) {
                 ring_get(&s_mic8, pcm, 320);
@@ -855,6 +952,9 @@ void app_status(ui_status_t *u)
     u->tx = s_tx_active;
     u->rx = R.active && !R.self;
     u->busy = s_busy && !s_tx_active;
+    snprintf(u->msg_src, sizeof(u->msg_src), "%s", s_msg_src);
+    snprintf(u->msg_text, sizeof(u->msg_text), "%s", s_msg_text);
+    u->msg_age_s = s_msg_us ? (uint32_t)((now - s_msg_us) / 1000000) : 0;
     snprintf(u->rx_src, sizeof(u->rx_src), "%s", R.src);
     snprintf(u->rx_dst, sizeof(u->rx_dst), "%s", R.dst);
     u->rx_evm = s_rx_evm;
@@ -1244,6 +1344,24 @@ static void console_task(void *arg)
                        s_pttin_gpio);
             } else {
                 printf("PTT switch input off (KEY1 only); \"pttin 23\" turns it on\n");
+            }
+        } else if (!strncmp(line, "sms ", 4)) {
+            char d[16] = "";
+            int off = 0;
+            if (sscanf(line + 4, "%15s %n", d, &off) != 1 || !line[4 + off]) {
+                printf("sms DEST TEXT   e.g. sms @ALL hello\n");
+            } else if (strlen(line + 4 + off) > SMS_MAX) {
+                printf("message too long (%d bytes at most here)\n", SMS_MAX);
+            } else if (s_sms_pending) {
+                printf("a message is still waiting for the channel\n");
+            } else {
+                for (char *c = d; *c; ++c) {
+                    *c = (char)toupper((unsigned char)*c);
+                }
+                snprintf(s_sms_dst, sizeof(s_sms_dst), "%.9s", d);
+                snprintf(s_sms_text, sizeof(s_sms_text), "%s", line + 4 + off);
+                s_sms_pending = true;
+                printf("message to %s queued%s\n", s_sms_dst, s_busy ? " (the channel is in use: it waits)" : "");
             }
         } else if (!strcmp(line, "bsy") || !strncmp(line, "bsy ", 4)) {
             if (!strcmp(line + 3, " on")) {

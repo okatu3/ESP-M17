@@ -347,6 +347,9 @@ static void draw_home(void)
     if (S.rx) {
         put(4, "RX %s", S.rx_src);
         put(5, "  >%s EVM %.2f", S.rx_dst, S.rx_evm);
+    } else if (S.msg_src[0] && S.msg_age_s < 60) {   /* a text message: shown for a minute */
+        put(4, "Msg %s", S.msg_src);
+        put(5, "%.21s", S.msg_text);
     } else if (S.heard_n) {
         char a[8];
         age(a, sizeof(a), S.heard_age_s[0]);

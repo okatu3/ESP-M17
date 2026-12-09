@@ -27,6 +27,9 @@ typedef struct {
     ui_mode_t mode;
     bool tx, rx;
     bool busy;                    /* another station is on the channel (M17 heard in the last 80 ms) */
+    char msg_src[10];             /* the last text message heard ("" = none yet) */
+    char msg_text[64];
+    uint32_t msg_age_s;
     char rx_src[10], rx_dst[10];
     float rx_evm;
     char relay_state[10];         /* last answer of the relay: "M17-XXX A", "UNLINKED", "LINK FAIL", "NOT FOUND", "" */

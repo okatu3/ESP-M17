@@ -14,6 +14,7 @@
 #include <codec2.h>
 
 #include "audio_win.h"
+#include "m17_packet.h"
 #include "mic_win.h"
 #include "wav.h"
 
@@ -780,6 +781,9 @@ static struct {
     char src[M17_CALL_LEN];
 } SELF;
 
+static void kiss_rx(const radio_evt_t *e);
+static void pkt_received(const radio_evt_t *e);
+
 static void radio_events(double t)
 {
     radio_evt_t ev[16];
@@ -810,6 +814,11 @@ static void radio_events(double t)
             continue;
         }
         if (T.active && !radio_full_duplex(s_radio)) {
+            continue;
+        }
+        kiss_rx(e);
+        if (e->kind == RE_PACKET) {
+            pkt_received(e);
             continue;
         }
         if (e->kind == RE_END) {
@@ -992,6 +1001,348 @@ static void gw_service(double t, me_link_t *link, double *t_conn, unsigned *trie
     }
 }
 
+/* ---------------------------------------------------------------- packets: text messages and the KISS TNC */
+/* Packets go out on the radio only, one at a time, when the channel is clear (nobody heard, nothing of ours on the
+ * air). Text messages come from me_send_sms() (any thread); the KISS TNC (TCP, one client) gives packets (ports 0, 1)
+ * and voice streams (port 2) from another program, e.g. one built on m17app, and gets what the radio receives. */
+#define PQ_N 8
+static struct {
+    uint8_t lsf[M17_LSF_BYTES];
+    uint8_t pkt[M17_PKT_MAX];
+    int len;
+} s_pq[PQ_N];                             /* guarded by s_cs */
+static int s_pq_head, s_pq_n;
+
+static bool pq_add(const uint8_t lsf[M17_LSF_BYTES], const uint8_t *pkt, int len)
+{
+    bool ok = false;
+    EnterCriticalSection(&s_cs);
+    if (s_pq_n < PQ_N) {
+        int i = (s_pq_head + s_pq_n++) % PQ_N;
+        memcpy(s_pq[i].lsf, lsf, M17_LSF_BYTES);
+        memcpy(s_pq[i].pkt, pkt, (size_t)len);
+        s_pq[i].len = len;
+        ok = true;
+    }
+    LeaveCriticalSection(&s_cs);
+    return ok;
+}
+
+static void heard_push(const char *call, const char *dest, const char *type, float secs)
+{
+    EnterCriticalSection(&s_cs);
+    memmove(&s_st.heard[1], &s_st.heard[0], sizeof(me_heard_t) * (ME_HEARD_N - 1));
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    me_heard_t *h = &s_st.heard[0];
+    snprintf(h->time, sizeof(h->time), "%02u:%02u:%02u", st.wHour % 24u, st.wMinute % 60u, st.wSecond % 60u);
+    snprintf(h->call, sizeof(h->call), "%s", call);
+    snprintf(h->dest, sizeof(h->dest), "%s", dest);
+    snprintf(h->type, sizeof(h->type), "%s", type);
+    h->seconds = secs;
+    if (s_st.heard_n < ME_HEARD_N) {
+        s_st.heard_n++;
+    }
+    LeaveCriticalSection(&s_cs);
+}
+
+/* ---- KISS TNC over TCP */
+static struct {
+    SOCKET lsn, cli;
+    kiss_dec_t dec;
+    /* port 2: a stream from the host */
+    bool stream, stream_wait;             /* LSF given; waiting for a clear channel (frames until then dropped) */
+    uint8_t lsf[M17_LSF_BYTES];
+    double last;                          /* last frame from the host */
+    unsigned frames;
+    /* a stream received on the radio, forwarded to the host */
+    bool rx_lsf_sent;
+} K;
+
+static void kiss_send(uint8_t port, const uint8_t *body, int n)
+{
+    if (K.cli == INVALID_SOCKET) {
+        return;
+    }
+    static uint8_t out[2 * KISS_MAX + 8];
+    int k = kiss_encode(port, 0, body, n, out);
+    if (send(K.cli, (const char *)out, k, 0) != k) {
+        logf_("[W] KISS: the client does not keep up, closing it");
+        closesocket(K.cli);
+        K.cli = INVALID_SOCKET;
+    }
+}
+
+static void kiss_open(void)
+{
+    if (!s_cfg.kiss_port || !s_radio) {
+        return;
+    }
+    K.lsn = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_port = htons(s_cfg.kiss_port);
+    a.sin_addr.s_addr = htonl(s_cfg.kiss_any ? INADDR_ANY : INADDR_LOOPBACK);
+    u_long nb = 1;
+    if (K.lsn == INVALID_SOCKET || bind(K.lsn, (struct sockaddr *)&a, sizeof(a)) != 0 || listen(K.lsn, 1) != 0 ||
+        ioctlsocket(K.lsn, FIONBIO, &nb) != 0) {
+        logf_("[E] KISS TNC: cannot listen on TCP port %u (in use?)", s_cfg.kiss_port);
+        if (K.lsn != INVALID_SOCKET) {
+            closesocket(K.lsn);
+        }
+        K.lsn = INVALID_SOCKET;
+        return;
+    }
+    logf_("KISS TNC: TCP port %u%s (M17 KISS: ports 0, 1 packets, 2 stream)", s_cfg.kiss_port,
+          s_cfg.kiss_any ? "" : ", this PC only");
+}
+
+static void kiss_close(void)
+{
+    if (K.cli != INVALID_SOCKET) {
+        closesocket(K.cli);
+    }
+    if (K.lsn != INVALID_SOCKET) {
+        closesocket(K.lsn);
+    }
+    K.cli = K.lsn = INVALID_SOCKET;
+}
+
+static bool channel_free(void)
+{
+    return s_radio && !T.active && !G.down && !G.down_wait && !R.active && !radio_keyed(s_radio) &&
+           !radio_busy(s_radio);
+}
+
+static void kiss_stream_end(const char *why)
+{
+    if (K.stream && !K.stream_wait) {
+        radio_tx_end(s_radio);
+    }
+    if (K.stream) {
+        logf_("    KISS stream end%s: %u frames", why, K.frames);
+    }
+    K.stream = K.stream_wait = false;
+}
+
+static void kiss_frame(const uint8_t *b, int n, double t)
+{
+    int port = b[0] >> 4, cmd = b[0] & 0x0F;
+    const uint8_t *d = b + 1;
+    n -= 1;
+    if (cmd != 0) {                       /* TX delay, persistence, full duplex: we use the radio settings */
+        return;
+    }
+    if (K.stream && port != KISS_PORT_STREAM) {
+        kiss_stream_end(" (a packet came: stream cut, packet dropped)");
+        return;
+    }
+    if (port == KISS_PORT_BASIC || port == KISS_PORT_FULL) {
+        uint8_t lsf[M17_LSF_BYTES], pkt[M17_PKT_MAX];
+        int len;
+        if (port == KISS_PORT_BASIC) {    /* type + data: we add the CRC and an LSF to broadcast from us */
+            if (n < 1 || n > 798) {
+                return;
+            }
+            len = m17_pkt_build(d[0], d + 1, n - 1, pkt);
+            make_lsf("@ALL", s_cfg.callsign, M17_LSF_TYPE_PACKET, lsf);
+        } else {
+            if (n < M17_LSF_BYTES + 3 || n > M17_LSF_BYTES + M17_PKT_MAX) {
+                return;
+            }
+            memcpy(lsf, d, M17_LSF_BYTES);
+            len = n - M17_LSF_BYTES;
+            memcpy(pkt, d + M17_LSF_BYTES, (size_t)len);
+        }
+        if (len < 3 || !pq_add(lsf, pkt, len)) {
+            logf_("[W] KISS: packet dropped (%s)", len < 3 ? "too short" : "queue full");
+        }
+        return;
+    }
+    if (port != KISS_PORT_STREAM) {
+        return;
+    }
+    if (!K.stream) {
+        if (n != M17_LSF_BYTES || m17_lsf_is_packet(d)) {
+            return;                       /* a stream must start with a stream-mode LSF */
+        }
+        memcpy(K.lsf, d, M17_LSF_BYTES);
+        K.stream = true;
+        K.frames = 0;
+        K.last = t;
+        char src[M17_CALL_LEN], dst[M17_CALL_LEN];
+        m17_decode_call(d, dst);
+        m17_decode_call(d + 6, src);
+        K.stream_wait = !channel_free();
+        if (!K.stream_wait) {
+            radio_tx_begin(s_radio, K.lsf);
+        }
+        logf_("KISS stream %s to %s%s", src, dst, K.stream_wait ? ": waits, the channel is in use" : "");
+        return;
+    }
+    if (n != 26) {
+        return;
+    }
+    uint8_t lich[6], pl[16];
+    uint16_t fn;
+    bool last;
+    if (!kiss_stream_unpack(d, lich, &fn, &last, pl)) {
+        return;
+    }
+    K.last = t;
+    if (K.stream_wait) {                  /* busy channel lockout (KISS spec): keep the LSF, drop the frames */
+        if (!channel_free()) {
+            if (last) {
+                kiss_stream_end(" (the channel stayed in use, nothing sent)");
+            }
+            return;
+        }
+        K.stream_wait = false;
+        radio_tx_begin(s_radio, K.lsf);
+    }
+    radio_tx_frame(s_radio, fn, last, pl);
+    K.frames++;
+    if (last) {
+        kiss_stream_end("");
+    }
+}
+
+static void kiss_poll(double t)
+{
+    if (K.lsn == INVALID_SOCKET) {
+        return;
+    }
+    if (K.cli == INVALID_SOCKET) {
+        SOCKET c = accept(K.lsn, NULL, NULL);
+        if (c != INVALID_SOCKET) {
+            u_long nb = 1;
+            ioctlsocket(c, FIONBIO, &nb);
+            int one = 1;
+            setsockopt(c, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof(one));
+            K.cli = c;
+            kiss_dec_init(&K.dec);
+            logf_("KISS: a client connected");
+        }
+        return;
+    }
+    uint8_t buf[1024];
+    int n = recv(K.cli, (char *)buf, sizeof(buf), 0);
+    if (n == 0 || (n < 0 && WSAGetLastError() != WSAEWOULDBLOCK)) {
+        logf_("KISS: the client went away");
+        closesocket(K.cli);
+        K.cli = INVALID_SOCKET;
+        kiss_stream_end(" (client gone)");
+        return;
+    }
+    for (int i = 0; i < n; ++i) {
+        int k = kiss_dec_byte(&K.dec, buf[i]);
+        if (k > 0) {
+            kiss_frame(K.dec.buf, k, t);
+        }
+    }
+    if (K.stream && t - K.last > 200.0) {  /* the host stopped sending: end it (and say so with a 0-byte frame) */
+        kiss_stream_end(" (no frames from the client)");
+        kiss_send(KISS_PORT_STREAM, NULL, 0);
+    }
+}
+
+/* the radio heard something: pass it to the KISS client */
+static void kiss_rx(const radio_evt_t *e)
+{
+    if (K.cli == INVALID_SOCKET) {
+        return;
+    }
+    if (e->kind == RE_PACKET && e->pkt_len > 0) {
+        uint8_t b[M17_LSF_BYTES + M17_PKT_MAX];
+        memcpy(b, e->lsf, M17_LSF_BYTES);
+        memcpy(b + M17_LSF_BYTES, e->pkt, (size_t)e->pkt_len);
+        kiss_send(KISS_PORT_FULL, b, M17_LSF_BYTES + e->pkt_len);
+        kiss_send(KISS_PORT_BASIC, e->pkt, e->pkt_len - 2);         /* basic: without the CRC */
+    } else if (e->kind == RE_LSF) {
+        kiss_send(KISS_PORT_STREAM, e->lsf, M17_LSF_BYTES);
+        K.rx_lsf_sent = true;
+    } else if (e->kind == RE_STREAM && K.rx_lsf_sent) {
+        uint8_t b[26], lich[6];
+        int c = e->s.lich_cnt >= 0 ? e->s.lich_cnt : 0;
+        memcpy(lich, e->lsf + 5 * c, 5);
+        lich[5] = (uint8_t)(c << 5);
+        kiss_stream_pack(lich, e->s.fn, e->s.last, e->s.payload, b);
+        kiss_send(KISS_PORT_STREAM, b, 26);
+        if (e->s.last) {
+            K.rx_lsf_sent = false;
+        }
+    } else if (e->kind == RE_END && K.rx_lsf_sent) {
+        if (e->signal_lost) {
+            kiss_send(KISS_PORT_STREAM, NULL, 0);              /* lost before the end of the stream */
+        }
+        K.rx_lsf_sent = false;
+    }
+}
+
+/* a whole packet heard on the radio */
+static void pkt_received(const radio_evt_t *e)
+{
+    char src[M17_CALL_LEN], dst[M17_CALL_LEN];
+    m17_decode_call(e->lsf, dst);
+    m17_decode_call(e->lsf + 6, src);
+    if (e->pkt_len < 0) {
+        logf_("RF  packet from %s to %s: broken (a frame was lost or the CRC is wrong)", src, dst);
+        return;
+    }
+    char text[M17_PKT_MAX];
+    if (m17_pkt_sms_text(e->pkt, e->pkt_len, text, sizeof(text))) {
+        logf_("RF  message from %s to %s: %s", src, dst, text);
+        EnterCriticalSection(&s_cs);
+        snprintf(s_st.msg_call, sizeof(s_st.msg_call), "%s", src);
+        snprintf(s_st.msg_dest, sizeof(s_st.msg_dest), "%s", dst);
+        snprintf(s_st.msg_text, sizeof(s_st.msg_text), "%s", text);
+        s_st.msg_count++;
+        LeaveCriticalSection(&s_cs);
+        heard_push(src, dst, "SMS", 0);
+    } else {
+        logf_("RF  packet from %s to %s: type %02X, %d bytes", src, dst, e->pkt[0], e->pkt_len - 3);
+        heard_push(src, dst, "DATA", 0);
+    }
+}
+
+/* sends the next queued packet once the channel is clear */
+static void pkt_service(void)
+{
+    if (!s_pq_n || K.stream || !channel_free()) {
+        return;
+    }
+    static uint8_t lsf[M17_LSF_BYTES], pkt[M17_PKT_MAX];
+    int len;
+    EnterCriticalSection(&s_cs);
+    memcpy(lsf, s_pq[s_pq_head].lsf, sizeof(lsf));
+    len = s_pq[s_pq_head].len;
+    memcpy(pkt, s_pq[s_pq_head].pkt, (size_t)len);
+    s_pq_head = (s_pq_head + 1) % PQ_N;
+    s_pq_n--;
+    LeaveCriticalSection(&s_cs);
+    char src[M17_CALL_LEN], dst[M17_CALL_LEN];
+    m17_decode_call(lsf, dst);
+    m17_decode_call(lsf + 6, src);
+    radio_tx_packet(s_radio, lsf, pkt, len);
+    logf_("TX  packet %s to %s: type %02X, %d bytes, %d frames", src, dst, pkt[0], len - 3, m17_pkt_frames(len));
+}
+
+bool me_send_sms(const char *dst, const char *text_utf8)
+{
+    if (!s_running || !s_cfg.radio) {
+        return false;
+    }
+    uint8_t lsf[M17_LSF_BYTES], pkt[M17_PKT_MAX];
+    size_t n = strlen(text_utf8) + 1;     /* with the closing NUL */
+    int len = m17_pkt_build(M17_PKT_TYPE_SMS, (const uint8_t *)text_utf8, (int)n, pkt);
+    if (len < 0 || n > 798) {
+        return false;
+    }
+    make_lsf(dst && dst[0] ? dst : "@ALL", s_cfg.callsign, M17_LSF_TYPE_PACKET, lsf);
+    return pq_add(lsf, pkt, len);
+}
+
 /* ---------------------------------------------------------------- loopback tests: another station on the radio */
 static void test_rf_call(int k)
 {
@@ -1074,6 +1425,11 @@ static DWORD WINAPI run(LPVOID arg)
         logf_("[W] no microphone: transmitting is not possible");
     }
 
+    s_pq_head = s_pq_n = 0;
+    memset(&K, 0, sizeof(K));
+    K.lsn = K.cli = INVALID_SOCKET;
+    kiss_open();
+
     uint8_t pkt[256];
     double t_conn = -1e9, t_rx = now_ms(), t_begin = now_ms();
     int test_rf_next = s_radio && radio_full_duplex(s_radio) ? 0 : s_cfg.test_rf_n;
@@ -1104,6 +1460,8 @@ static DWORD WINAPI run(LPVOID arg)
             if (s_use_net && s_cfg.gateway) {
                 gw_service(t, &link, &t_conn, &tries);
             }
+            kiss_poll(t);
+            pkt_service();
         }
         if (s_use_net && ((link == ML_CONNECTING && t - t_conn > CONN_RETRY_MS) || (link == ML_REFUSED && t - t_conn > REFUSED_RETRY_MS))) {
             udp_send(pkt, m17_conn(s_cfg.callsign, s_cfg.module, pkt));
@@ -1243,6 +1601,8 @@ static DWORD WINAPI run(LPVOID arg)
 
     tx_finish(now_ms());
     rx_finish("");
+    kiss_stream_end(" (stopping)");
+    kiss_close();
     if (s_radio) {
         for (int i = 0; i < 3000 && radio_keyed(s_radio); ++i) {   /* let the end of the transmission play */
             radio_events(now_ms());

@@ -2,6 +2,7 @@
 /* M17 over the air (Part 1 of the M17 specification): frames of 192 symbols (8 sync + 184 payload) at 4800 sym/s.
  *   LSF:    240 bits (30-byte LSF incl. CRC) + 4 flush -> conv. code K=5 r=1/2 (488) -> P1 puncture (368)
  *   Stream: LICH 48 bits -> 4 x Golay(24,12) (96) | FN(16)+128 bits + 4 flush -> conv (296) -> P2 (272)
+ *   Packet: 25 data bytes + 6 bits (EOF, 5-bit counter / byte count) = 206 + 4 flush -> conv (420) -> P3 (368)
  *   then QPP interleave (out[i] = in[(45i + 92i^2) mod 368]), randomizer (46-byte table), sync burst in front.
  * Symbols are int8 in {+3, +1, -1, -3}; dibit 00 -> +1, 01 -> +3, 10 -> -1, 11 -> -3 (MSB first).
  * Soft bits are uint16: 0 = surely 0, 65535 = surely 1, 32767 = unknown. Pure C, no allocation. */
@@ -27,6 +28,8 @@ void m17_rf_lsf_frame(const uint8_t lsf[M17_LSF_BYTES], int8_t sym[M17_SYMS_PER_
 /* fn: frame number 0..0x7FFF (LICH counter = fn % 6), last: end-of-stream bit, payload: 16 bytes */
 void m17_rf_stream_frame(const uint8_t lsf[M17_LSF_BYTES], uint16_t fn, bool last, const uint8_t payload[16],
                          int8_t sym[M17_SYMS_PER_FRAME]);
+/* one frame of a packet: 25 bytes; not last: n = frame index 0..31; last: n = bytes used in it (1..25) */
+void m17_rf_packet_frame(const uint8_t data[25], int n, bool last, int8_t sym[M17_SYMS_PER_FRAME]);
 void m17_rf_sync_symbols(uint16_t word, int8_t sym[8]);
 
 /* ---- receive: soft bits of the 368 payload bits that follow a sync burst (still randomized and interleaved) */
@@ -49,11 +52,20 @@ typedef struct {
 
 void m17_rf_decode_stream(const uint16_t soft[M17_PAYLOAD_BITS], m17_stream_rx_t *out);
 
+typedef struct {
+    uint8_t data[25];
+    bool last;
+    int n;                       /* frame index, or (last) bytes used 0..25 */
+    uint32_t viterbi_cost;
+} m17_packet_frame_rx_t;
+
+void m17_rf_decode_packet(const uint16_t soft[M17_PAYLOAD_BITS], m17_packet_frame_rx_t *out);
+
 /* ---- building blocks (exposed for the tests) */
 uint32_t m17_golay24_encode(uint16_t data12);
 int m17_golay24_decode(uint32_t cw, uint16_t *data12);    /* corrected bits (0..3) or -1 */
 int m17_conv_encode(const uint8_t *bits, int n, uint8_t *out);   /* n data bits + 4 flush -> 2(n+4) */
 uint32_t m17_viterbi(const uint16_t *soft, int n_out_bits, uint8_t *bits, int n_data);   /* depunctured soft */
 extern const uint8_t m17_rand_seq[46];
-extern const uint8_t m17_p1[61], m17_p2[12];
+extern const uint8_t m17_p1[61], m17_p2[12], m17_p3[8];
 uint16_t m17_interleave_index(int i);

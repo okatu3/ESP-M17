@@ -17,6 +17,7 @@ const uint8_t m17_p1[61] = {
     0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1,
 };
 const uint8_t m17_p2[12] = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0 };
+const uint8_t m17_p3[8] = { 1, 1, 1, 1, 1, 1, 1, 0 };
 
 static const int8_t SYM_OF_DIBIT[4] = { +1, +3, -1, -3 };
 static uint32_t s_golay[4096];
@@ -260,6 +261,17 @@ void m17_rf_stream_frame(const uint8_t lsf[M17_LSF_BYTES], uint16_t fn, bool las
     finish_frame(M17_SYNC_STREAM, t3, sym);
 }
 
+void m17_rf_packet_frame(const uint8_t data[25], int n, bool last, int8_t sym[M17_SYMS_PER_FRAME])
+{
+    uint8_t c[26], t1[206], t2[420], t3[M17_PAYLOAD_BITS];
+    memcpy(c, data, 25);
+    c[25] = (uint8_t)((last ? 0x80 : 0) | ((n & 0x1F) << 2));
+    bits_from_bytes(c, 206, t1);
+    m17_conv_encode(t1, 206, t2);
+    puncture(t2, 420, m17_p3, 8, t3);
+    finish_frame(M17_SYNC_PACKET, t3, sym);
+}
+
 /* soft (after sync, randomized + interleaved) -> type 2/3 soft bits */
 static void derand_deinterleave(const uint16_t *soft, uint16_t *t3)
 {
@@ -321,4 +333,17 @@ void m17_rf_decode_stream(const uint16_t soft[M17_PAYLOAD_BITS], m17_stream_rx_t
     out->fn = f & 0x7FFF;
     out->last = (f & 0x8000) != 0;
     memcpy(out->payload, c + 2, 16);
+}
+
+void m17_rf_decode_packet(const uint16_t soft[M17_PAYLOAD_BITS], m17_packet_frame_rx_t *out)
+{
+    uint16_t t3[M17_PAYLOAD_BITS], t2[420];
+    uint8_t t1[206], c[26];
+    derand_deinterleave(soft, t3);
+    depuncture(t3, 420, m17_p3, 8, t2);
+    out->viterbi_cost = m17_viterbi(t2, 420, t1, 206);
+    bytes_from_bits(t1, 206, c);
+    memcpy(out->data, c, 25);
+    out->last = (c[25] & 0x80) != 0;
+    out->n = (c[25] >> 2) & 0x1F;
 }

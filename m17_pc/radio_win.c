@@ -60,6 +60,9 @@ struct radio {
     uint8_t lsf[M17_LSF_BYTES], lich[M17_LSF_BYTES];
     uint8_t lsf_tx[M17_LSF_BYTES];
     unsigned lich_mask;
+    bool in_pkt;                           /* frames of a packet follow (packet-mode LSF heard) */
+    m17_pkt_rx_t prx;
+    uint8_t pkt_lsf[M17_LSF_BYTES];
     radio_evt_t ev[EVN];
     int nev;
     radio_stats_t st;
@@ -238,6 +241,14 @@ static void on_frame(void *ctx, const m17_sync_info_t *info, const uint16_t *sof
     e.evm = info->evm;
     e.gain = info->gain;
     if (info->type == M17_FR_EOT || info->type == M17_FR_LOST) {
+        if (r->in_pkt) {                  /* the packet ended before its last frame */
+            r->in_pkt = false;
+            e.kind = RE_PACKET;
+            e.have_lsf = true;
+            memcpy(e.lsf, r->pkt_lsf, sizeof(e.lsf));
+            e.pkt_len = -1;
+            emit(r, &e);
+        }
         end_call(r, info->type == M17_FR_LOST);
         return;
     }
@@ -251,11 +262,37 @@ static void on_frame(void *ctx, const m17_sync_info_t *info, const uint16_t *sof
             if (r->in_call) {
                 end_call(r, false);
             }
+            if (m17_lsf_is_packet(l)) {       /* packet mode: frames of a packet follow */
+                r->in_pkt = true;
+                m17_pkt_rx_reset(&r->prx);
+                memcpy(r->pkt_lsf, l, sizeof(l));
+                return;
+            }
             r->in_call = r->have_lsf = true;
             memcpy(r->lsf, l, sizeof(l));
             e.kind = RE_LSF;
             e.have_lsf = true;
             memcpy(e.lsf, l, sizeof(l));
+            emit(r, &e);
+        }
+        return;
+    }
+    if (info->type == M17_FR_PACKET) {
+        if (!r->in_pkt) {
+            return;                       /* joined in the middle of a packet: nothing to do with it */
+        }
+        m17_packet_frame_rx_t pf;
+        m17_rf_decode_packet(soft, &pf);
+        int k = m17_pkt_rx_push(&r->prx, pf.data, pf.n, pf.last);
+        if (k != 0) {
+            r->in_pkt = false;
+            e.kind = RE_PACKET;
+            e.have_lsf = true;
+            memcpy(e.lsf, r->pkt_lsf, sizeof(e.lsf));
+            e.pkt_len = k;
+            if (k > 0) {
+                memcpy(e.pkt, r->prx.buf, (size_t)k);
+            }
             emit(r, &e);
         }
         return;
@@ -451,6 +488,21 @@ void radio_tx_end(radio_t *r)
     }
     r->ending = true;
     r->tail_until = 0;
+}
+
+void radio_tx_packet(radio_t *r, const uint8_t lsf[M17_LSF_BYTES], const uint8_t *pkt, int len)
+{
+    radio_tx_begin(r, lsf);
+    int8_t sym[M17_SYMS_PER_FRAME];
+    for (int i = 0; i < m17_pkt_frames(len); ++i) {
+        uint8_t d[25];
+        int n;
+        bool last;
+        m17_pkt_frame(pkt, len, i, d, &n, &last);
+        m17_rf_packet_frame(d, n, last, sym);
+        put_syms(r, sym, M17_SYMS_PER_FRAME);
+    }
+    radio_tx_end(r);
 }
 
 bool radio_keyed(const radio_t *r)

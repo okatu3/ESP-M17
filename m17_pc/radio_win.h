@@ -9,6 +9,7 @@
 
 #include "fm_eq.h"
 #include "fm_path.h"
+#include "m17_packet.h"
 #include "m17_rf.h"
 
 #define RADIO_DEV_DEFAULT  (-1)
@@ -57,7 +58,7 @@ typedef struct {
  * USB MOD Level 50 %): high-pass 110 Hz order 2, pre-emphasis 5000 us, +3 symbols -47.5 dBFS, +30 dB after it */
 void radio_cfg_ic705(radio_cfg_t *c);
 
-typedef enum { RE_LSF, RE_STREAM, RE_END } radio_evt_kind_t;
+typedef enum { RE_LSF, RE_STREAM, RE_END, RE_PACKET } radio_evt_kind_t;
 
 typedef struct {
     radio_evt_kind_t kind;
@@ -67,6 +68,10 @@ typedef struct {
     m17_stream_rx_t s;                     /* RE_STREAM */
     float evm, gain;
     bool signal_lost;                      /* RE_END: no EoT, the signal went away */
+    /* RE_PACKET: a whole packet after a packet-mode LSF (lsf valid): type + data + CRC (checked), or pkt_len -1 when
+     * a frame was missing or the CRC was wrong. Packet LSFs do not give RE_LSF / RE_END. */
+    int pkt_len;
+    uint8_t pkt[M17_PKT_MAX];
 } radio_evt_t;
 
 typedef struct {
@@ -90,6 +95,8 @@ void radio_tx_begin(radio_t *r, const uint8_t lsf[M17_LSF_BYTES]);   /* key, del
 void radio_tx_begin_ex(radio_t *r, const uint8_t lsf[M17_LSF_BYTES], unsigned extra_ms);
 void radio_tx_frame(radio_t *r, uint16_t fn, bool last, const uint8_t payload[16]);
 void radio_tx_end(radio_t *r);                                  /* EoT; unkeys once it has been played */
+/* a whole packet (type + data + CRC, m17_pkt_build) after a packet-mode LSF: key, preamble, LSF, frames, EoT */
+void radio_tx_packet(radio_t *r, const uint8_t lsf[M17_LSF_BYTES], const uint8_t *pkt, int len);
 bool radio_keyed(const radio_t *r);
 /* another station is on the channel (an M17 preamble, frames or EoT heard in the last 80 ms; never while we transmit).
  * Listen before talk: the relay and the answers wait for it to clear (m17_demod_dcd) */
