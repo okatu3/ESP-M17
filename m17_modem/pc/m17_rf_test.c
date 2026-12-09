@@ -18,6 +18,7 @@
 #include "fm_path.h"
 #include "m17.h"
 #include "m17_modem.h"
+#include "m17_packet.h"
 #include "m17_rf.h"
 
 static int s_fail;
@@ -64,6 +65,7 @@ static uint32_t lcg = 12345;
 static uint32_t rnd(void) { lcg = lcg * 1103515245u + 12345u; return lcg >> 8; }
 
 static void dcd_checks(const uint8_t *lsf);
+static void packet_checks(void);
 
 static void unit_checks(void)
 {
@@ -178,6 +180,7 @@ static void unit_checks(void)
         CHECK(okn >= 285, "stream frame with 8 random hard bit errors: FN, last bit, payload, LICH ok in %d / 300", okn);
     }
     dcd_checks(lsf);
+    packet_checks();
 }
 
 /* ------------------------------------------------------------------ data carrier detect */
@@ -252,6 +255,126 @@ static void dcd_checks(const uint8_t *lsf)
     CHECK(first >= 0 && first <= 20, "joined mid-call: busy within 200 ms");
     free(x);
     free(d);
+}
+
+/* ------------------------------------------------------------------ packets and KISS */
+typedef struct {
+    bool in_pkt;
+    m17_pkt_rx_t rx;
+    int done;                        /* last result of m17_pkt_rx_push */
+    uint8_t lsf[30];
+} pk_t;
+
+static void pk_frame(void *ctx, const m17_sync_info_t *in, const uint16_t *soft)
+{
+    pk_t *p = ctx;
+    if (!soft) return;
+    if (in->type == M17_FR_LSF) {
+        if (m17_rf_decode_lsf(soft, p->lsf, NULL) && m17_lsf_is_packet(p->lsf)) {
+            p->in_pkt = true;
+            m17_pkt_rx_reset(&p->rx);
+        }
+    } else if (in->type == M17_FR_PACKET && p->in_pkt) {
+        m17_packet_frame_rx_t f;
+        m17_rf_decode_packet(soft, &f);
+        int k = m17_pkt_rx_push(&p->rx, f.data, f.n, f.last);
+        if (k) { p->done = k; p->in_pkt = false; }
+    }
+}
+
+static void packet_checks(void)
+{
+    printf("  packets (SMS) and KISS\n");
+    /* one packet frame through FEC with errors */
+    uint8_t d[25], sym[192];
+    for (int i = 0; i < 25; ++i) d[i] = (uint8_t)(i * 11 + 3);
+    m17_rf_packet_frame(d, 7, false, (int8_t *)sym);
+    int okn = 0;
+    for (int trial = 0; trial < 300; ++trial) {
+        uint16_t soft[368];
+        for (int k = 0; k < 184; ++k) {
+            int sy = ((int8_t *)sym)[8 + k];
+            soft[2 * k] = sy < 0 ? 65535 : 0;
+            soft[2 * k + 1] = (sy == 3 || sy == -3) ? 65535 : 0;
+        }
+        for (int e = 0; e < 6; ++e) soft[rnd() % 368] ^= 0xFFFF;
+        m17_packet_frame_rx_t f;
+        m17_rf_decode_packet(soft, &f);
+        okn += !memcmp(f.data, d, 25) && f.n == 7 && !f.last;
+    }
+    CHECK(okn >= 285, "packet frame with 6 random hard bit errors: data and counter ok in %d / 300", okn);
+
+    /* a text message over the modem: 2 s, SNR about 15 dB */
+    const char *text = "CQ CQ de JA1TEST: M17 \xe3\x83\x91\xe3\x82\xb1\xe3\x83\x83\xe3\x83\x88 test, 0123456789 abcdefghijklmnopqrstuvwxyz";
+    uint8_t pkt[M17_PKT_MAX], lsf[30];
+    int len = m17_pkt_build(M17_PKT_TYPE_SMS, (const uint8_t *)text, (int)strlen(text) + 1, pkt);
+    memset(lsf, 0, 30);
+    m17_encode_call("@ALL", lsf);
+    m17_encode_call("JA1TEST", lsf + 6);
+    uint16_t crc = m17_crc(lsf, 28);
+    lsf[28] = (uint8_t)(crc >> 8);
+    lsf[29] = (uint8_t)crc;
+    CHECK(m17_lsf_is_packet(lsf), "LSF TYPE 0 is packet mode");
+    int nf = m17_pkt_frames(len);
+    m17_mod_t mod;
+    m17_mod_init(&mod, 12000);
+    int16_t *x = calloc((size_t)(nf + 6) * 1920 + 9600, 2);
+    int8_t s8[192];
+    int k = 4800;
+    m17_rf_preamble(s8); k += m17_mod(&mod, s8, 192, x + k);
+    m17_rf_lsf_frame(lsf, s8); k += m17_mod(&mod, s8, 192, x + k);
+    for (int i = 0; i < nf; ++i) {
+        int n; bool last;
+        m17_pkt_frame(pkt, len, i, d, &n, &last);
+        m17_rf_packet_frame(d, n, last, s8);
+        k += m17_mod(&mod, s8, 192, x + k);
+    }
+    m17_rf_eot(s8); k += m17_mod(&mod, s8, 192, x + k);
+    k += 2400;
+    for (int i = 0; i < k; ++i) x[i] = (int16_t)(x[i] + 1500 * gauss());
+    pk_t p;
+    memset(&p, 0, sizeof(p));
+    m17_demod_t *dm = malloc(sizeof(*dm));
+    m17_demod_init(dm, pk_frame, &p);
+    for (int i = 0; i < k; i += 480) m17_demod_push(dm, x + i, k - i < 480 ? k - i : 480);
+    char got[900] = "";
+    bool sms = p.done > 0 && m17_pkt_sms_text(p.rx.buf, p.done, got, sizeof(got));
+    printf("      %d bytes in %d frames -> %d, \"%s\"\n", len, nf, p.done, got);
+    CHECK(sms && !strcmp(got, text), "text message through the modem (with noise) arrives intact, CRC ok");
+    free(dm);
+    free(x);
+
+    /* a lost frame or a bad CRC is reported, not passed on */
+    m17_pkt_rx_t r;
+    m17_pkt_rx_reset(&r);
+    int n; bool last;
+    m17_pkt_frame(pkt, len, 0, d, &n, &last);
+    m17_pkt_rx_push(&r, d, n, last);
+    m17_pkt_frame(pkt, len, 2, d, &n, &last);
+    int res = m17_pkt_rx_push(&r, d, n, last);
+    for (int i = 3; i < nf && !res; ++i) { m17_pkt_frame(pkt, len, i, d, &n, &last); res = m17_pkt_rx_push(&r, d, n, last); }
+    CHECK(res == -1, "a missing frame makes the packet broken (-1)");
+
+    /* KISS: escape, unescape, stream frame CRC */
+    uint8_t body[40], enc[100];
+    for (int i = 0; i < 40; ++i) body[i] = (uint8_t)(i & 1 ? 0xC0 : 0xDB);
+    int ne = kiss_encode(KISS_PORT_FULL, 0, body, 40, enc);
+    kiss_dec_t kd;
+    kiss_dec_init(&kd);
+    int got_n = 0;
+    kiss_dec_byte(&kd, 0x55);               /* noise before the first FEND */
+    for (int i = 0; i < ne; ++i) { int r2 = kiss_dec_byte(&kd, enc[i]); if (r2) got_n = r2; }
+    CHECK(ne == 83 && got_n == 41 && kd.buf[0] == 0x10 && !memcmp(kd.buf + 1, body, 40),
+          "KISS: FEND/FESC escaped and back (port 1 header 0x10)");
+    uint8_t lich[6] = { 1, 2, 3, 4, 5, 0x40 }, pl[16], f26[26], l2[6], p2[16];
+    for (int i = 0; i < 16; ++i) pl[i] = (uint8_t)(200 + i);
+    kiss_stream_pack(lich, 0x123, true, pl, f26);
+    uint16_t fn; bool eos;
+    bool ok = kiss_stream_unpack(f26, l2, &fn, &eos, p2);
+    CHECK(ok && fn == 0x123 && eos && f26[6] == 0x81 && f26[7] == 0x23 && !memcmp(p2, pl, 16) && !memcmp(l2, lich, 6),
+          "KISS stream frame: LICH, FN with EOS bit (big endian), payload, CRC");
+    f26[10] ^= 1;
+    CHECK(!kiss_stream_unpack(f26, l2, &fn, &eos, p2), "KISS stream frame with a flipped bit fails its CRC");
 }
 
 /* ------------------------------------------------------------------ end to end */

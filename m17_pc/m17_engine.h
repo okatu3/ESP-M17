@@ -41,6 +41,10 @@ typedef struct {
     /* listen before talk: reflector -> radio relays and the answers always wait while another station is on the
      * channel (radio_busy). busy_lock: our own PTT does too (default off: PTT always transmits) */
     bool busy_lock;
+    /* KISS TNC (M17 KISS) on this TCP port in radio and relay mode, 0 = off (8001 is usual). kiss_any: also from
+     * other PCs (default: this PC only) */
+    uint16_t kiss_port;
+    bool kiss_any;
     bool gw_replies;               /* answers and echoes are transmitted (default on) */
     char hosts_file[260];          /* "NAME HOST [PORT]" lines, e.g. hosts\M17Hosts.txt */
     /* loopback tests: other stations call on the radio channel */
@@ -74,6 +78,10 @@ typedef struct {
     me_heard_t heard[ME_HEARD_N];  /* newest first */
     int heard_n;
     uint32_t tx_packets_total, rx_calls_total;
+    /* the last text message heard on the radio (UTF-8); msg_count goes up with each */
+    uint32_t msg_count;
+    char msg_call[M17_CALL_LEN], msg_dest[M17_CALL_LEN];
+    char msg_text[800];
 } me_status_t;
 
 typedef void (*me_log_fn)(const char *line);
@@ -84,3 +92,6 @@ void me_stop(void);                                 /* ends a transmission, unli
 bool me_running(void);
 void me_set_ptt(bool on);
 void me_get_status(me_status_t *s);
+/* radio and relay mode: queue a text message (UTF-8, up to 797 bytes) to dst ("" = @ALL), sent on the radio once the
+ * channel is clear. false: not running in radio mode, too long, or 8 waiting already */
+bool me_send_sms(const char *dst, const char *text_utf8);

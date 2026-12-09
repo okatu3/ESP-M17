@@ -153,11 +153,16 @@ static float classify_track(const m17_demod_t *d, uint64_t at, m17_frame_t *type
     float pol = (float)d->polarity;
     float cs = corr(d, at, P_STR, NULL, NULL, NULL) * pol;
     float ce = corr(d, at, P_EOT, NULL, NULL, NULL) * pol;
+    float cp = corr(d, at, P_PKT, NULL, NULL, NULL) * pol;
     float best = cs;
     *type = M17_FR_STREAM;
     if (ce > best) {
         best = ce;
         *type = M17_FR_EOT;
+    }
+    if (cp > best) {                                   /* packet frames follow a packet-mode LSF */
+        best = cp;
+        *type = M17_FR_PACKET;
     }
     return best;
 }

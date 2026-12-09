@@ -25,7 +25,7 @@
 
 enum {
     ID_FILTER = 100, ID_REFL, ID_HOST, ID_PORT, ID_MODULE, ID_CALL, ID_DEST, ID_MIC, ID_SAVE, ID_CONNECT, ID_PTT,
-    ID_STATUS, ID_RXINFO, ID_MICBAR, ID_RXBAR, ID_HEARD, ID_LOG, ID_PARROT, ID_ADD, ID_DEL, ID_MODE, ID_RADIOSET, ID_TIMER = 1, WM_LOGLINE = WM_APP + 1
+    ID_STATUS, ID_RXINFO, ID_MICBAR, ID_RXBAR, ID_HEARD, ID_LOG, ID_PARROT, ID_ADD, ID_DEL, ID_MODE, ID_RADIOSET, ID_SMS, ID_TIMER = 1, WM_LOGLINE = WM_APP + 1
 };
 
 static HWND s_wnd, s_ctl[64];
@@ -349,7 +349,11 @@ static void append_log(const char *line)
 {
     HWND e = ctl(ID_LOG);
     wchar_t w[600];
-    int n = MultiByteToWideChar(CP_ACP, 0, line, -1, w, 590);
+    /* the engine writes UTF-8 (text messages); anything that is not valid UTF-8 is the ANSI code page */
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, line, -1, w, 590);
+    if (n <= 0) {
+        n = MultiByteToWideChar(CP_ACP, 0, line, -1, w, 590);
+    }
     if (n <= 0) {
         return;
     }
@@ -563,7 +567,7 @@ static void wput_int(const wchar_t *key, int v)
 }
 
 enum { RD_IN = 300, RD_OUT, RD_PTT, RD_PORT, RD_ADDR, RD_BAUD, RD_LEVEL, RD_DELAY, RD_INV, RD_N2R, RD_KEEP, RD_CMD,
-       RD_BUSY, RD_USB, RD_FLOOR, RD_PGAIN, RD_TXEQ, RD_RXEQ };
+       RD_BUSY, RD_KISS, RD_USB, RD_FLOOR, RD_PGAIN, RD_TXEQ, RD_RXEQ };
 static struct {
     HWND wnd;
     bool done, ok;
@@ -633,7 +637,7 @@ static void radio_settings(void)
     }
     radio_cfg_t c;
     radio_cfg_from_ini(&c);
-    RECT pr, r = { 0, 0, S(520), S(688) };
+    RECT pr, r = { 0, 0, S(520), S(714) };
     GetWindowRect(s_wnd, &pr);
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
     AdjustWindowRect(&r, style, FALSE);
@@ -725,6 +729,10 @@ static void radio_settings(void)
     HWND busy = rd_add(L"BUTTON", L"他局が送信中は、PTT を押しても送信しない（中継と返事は、いつも空くまで待ちます）",
                        BS_AUTOCHECKBOX | WS_TABSTOP, 12, y, 496, 24, RD_BUSY);
     SendMessageW(busy, BM_SETCHECK, rini(L"busy_lock", 0) ? BST_CHECKED : 0, 0);
+    y += 26;
+    HWND kiss = rd_add(L"BUTTON", L"KISS TNC を開く（TCP 8001、この PC のソフトから。m17app など）",
+                       BS_AUTOCHECKBOX | WS_TABSTOP, 12, y, 496, 24, RD_KISS);
+    SendMessageW(kiss, BM_SETCHECK, rini(L"kiss_port", 0) ? BST_CHECKED : 0, 0);
     y += 34;
     rd_add(L"STATIC",
            L"マイク端子・スピーカー端子では通りません（300 Hz〜3 kHz の帯域では復調できないことを試験で確認）。"
@@ -774,6 +782,7 @@ static void radio_settings(void)
         wput_int(L"relay_keep_src", SendMessageW(keep, BM_GETCHECK, 0, 0) == BST_CHECKED);
         wput_int(L"relay_commands", SendMessageW(cmd, BM_GETCHECK, 0, 0) == BST_CHECKED);
         wput_int(L"busy_lock", SendMessageW(busy, BM_GETCHECK, 0, 0) == BST_CHECKED);
+        wput_int(L"kiss_port", SendMessageW(kiss, BM_GETCHECK, 0, 0) == BST_CHECKED ? 8001 : 0);
         append_logw(L"無線機の設定を保存しました");
     }
     EnableWindow(s_wnd, TRUE);
@@ -941,6 +950,7 @@ static void do_connect(void)
         c.gw_cushion_ms = (unsigned)rini(L"relay_cushion_ms", 200);
         c.gw_commands = c.gw_replies = rini(L"relay_commands", 1) != 0;
         c.busy_lock = rini(L"busy_lock", 0) != 0;
+        c.kiss_port = (uint16_t)rini(L"kiss_port", 0);
         {
             wchar_t hp[MAX_PATH];
             hosts_path(hp);
@@ -1081,6 +1091,28 @@ static void set_text_if(HWND c, const wchar_t *t)
     }
 }
 
+/* a text message (M17 packet, SMS) to the destination field, sent on the radio when the channel is clear */
+static void send_sms(void)
+{
+    wchar_t dw[16], w[400] = L"";
+    GetWindowTextW(ctl(ID_DEST), dw, 16);
+    wchar_t title[80];
+    swprintf(title, 80, L"メッセージ（宛先 %ls）", dw[0] ? dw : L"@ALL");
+    if (!prompt(title, L"送る文（日本語も可。UTF-8 で 797 バイトまで）。チャンネルが空いてから送信します。", w, 400) ||
+        !w[0]) {
+        return;
+    }
+    char d[16], text[1200];
+    WideCharToMultiByte(CP_ACP, 0, dw, -1, d, sizeof(d), NULL, NULL);
+    if (WideCharToMultiByte(CP_UTF8, 0, w, -1, text, sizeof(text), NULL, NULL) <= 0 || !me_send_sms(d, text)) {
+        append_logw(L"[W] メッセージを送れません（無線機モードで接続中か、長すぎないか）");
+        return;
+    }
+    char line[1300];
+    snprintf(line, sizeof(line), "message queued to %s: %s", d[0] ? d : "@ALL", text);
+    append_log(line);
+}
+
 static void update_status(void)
 {
     me_status_t st;
@@ -1122,7 +1154,22 @@ static void update_status(void)
     } else {
         t[0] = 0;
     }
+    static uint32_t msg_seen;
+    static DWORD msg_at;
+    if (st.msg_count != msg_seen) {               /* a text message came: show it for 60 s */
+        msg_seen = st.msg_count;
+        msg_at = GetTickCount();
+    }
+    if (!st.rx && msg_at && GetTickCount() - msg_at < 60000) {
+        wchar_t m[200];
+        if (MultiByteToWideChar(CP_UTF8, 0, st.msg_text, -1, m, 200) <= 0) {
+            m[0] = 0;
+        }
+        m[199] = 0;
+        swprintf(t, 300, L"メッセージ %hs → %hs：%ls", st.msg_call, st.msg_dest, m);
+    }
     set_text_if(ctl(ID_RXINFO), t);
+    EnableWindow(ctl(ID_SMS), s_connected && st.radio_up);
     set_text_if(ctl(ID_PTT), st.tx ? L"送信をやめる (F2)" : L"送信 PTT (F2)");
     EnableWindow(ctl(ID_PTT), s_connected && st.link == ML_UP);
     SendMessageW(ctl(ID_MICBAR), PBM_SETPOS, (WPARAM)(st.tx ? bar_pos(st.mic_dbfs) : 0), 0);
@@ -1232,8 +1279,10 @@ static void create_controls(void)
     y += 92;
     add(L"STATIC", L"", SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, x, y, 460, 22, ID_RXINFO);
     y += 28;
-    add(L"STATIC", L"送信は Codec 2 3200 です。受信は 3200 と 1600（音声＋データ）を再生します。",
-        SS_LEFT, x, y, 460, 40, 0);
+    add(L"BUTTON", L"メッセージ…", BS_PUSHBUTTON | WS_TABSTOP, x, y + 4, 110, 28, ID_SMS);
+    EnableWindow(ctl(ID_SMS), FALSE);
+    add(L"STATIC", L"送信は Codec 2 3200 です。受信は 3200 と 1600（音声＋データ）を再生します。"
+        L"メッセージは無線機モードで、宛先へ送ります。", SS_LEFT, x + 120, y, 340, 40, 0);
 
     int rx = 488;
     add(L"STATIC", L"受信履歴", SS_LEFT, rx, 12, 200, 20, 0);
@@ -1284,6 +1333,9 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         case ID_RADIOSET:
             radio_settings();
+            return 0;
+        case ID_SMS:
+            send_sms();
             return 0;
         }
         break;
