@@ -1167,7 +1167,7 @@ static void wput_int(const wchar_t *key, int v)
 }
 
 enum { RD_IN = 300, RD_OUT, RD_PTT, RD_PORT, RD_ADDR, RD_BAUD, RD_LEVEL, RD_DELAY, RD_INV, RD_N2R, RD_KEEP, RD_CMD,
-       RD_BUSY, RD_USB, RD_FLOOR, RD_PGAIN, RD_TXEQ, RD_RXEQ };
+       RD_BUSY, RD_USB, RD_FLOOR, RD_PGAIN, RD_TXEQ };
 
 static void rd_devices(HWND cb, bool input, int cur)
 {
@@ -1240,7 +1240,7 @@ static void radio_settings(void)
 {
     radio_cfg_t c;
     radio_cfg_from_ini(&c);
-    dlg_begin(L"m17_pc - 無線機の設定", 996, 590, 20);
+    dlg_begin(L"m17_pc - 無線機の設定", 996, 556, 20);
     wchar_t t[32];
 
     /* left column */
@@ -1304,7 +1304,7 @@ static void radio_settings(void)
     HWND busy = rd_switch(RD_BUSY, L"他局が送信中は、PTT を押しても送信しない", L"中継と返事は、いつも空くまで待ちます",
                           rini(L"busy_lock", 0) != 0, 520, y, 448);
 
-    y = dlg_card(504, 294, 480, 196, L"DATA 端子のない無線機（IC-705 を USB で）");
+    y = dlg_card(504, 294, 480, 156, L"DATA 端子のない無線機（IC-705 を USB で）");
     HWND usb = rd_switch(RD_USB, L"USB でつなぐ（受信は 12 kHz の IF、送信は補正）", NULL, c.rx_if, 520, y, 448);
     y += 36;
     label(L"戻す下限", 520, y, 70);
@@ -1320,17 +1320,13 @@ static void radio_settings(void)
     label(L"送信 EQ", 520, y, 70);
     GetPrivateProfileStringW(L"radio", L"tx_eq", EQ_705_DEFAULT, ep, 260, s_ini);
     HWND txeq = eq_box(RD_TXEQ, ep, 594, y);
-    y += 40;
-    label(L"受信 EQ", 520, y, 70);
-    GetPrivateProfileStringW(L"radio", L"rx_eq", L"", ep, 260, s_ini);
-    HWND rxeq = eq_box(RD_RXEQ, ep, 594, y);
 
     s_cur_bg = C_BG;
     note(L"無線機は FM-D、DATA MOD＝USB、USB AF/IF 出力＝IF。IC-705 の実測値：送信レベル -47、戻す下限 50、補正後 30。"
-         L"EQ は taikou-test1-1 で作るファイル（eq フォルダーに機種ごとに置くと一覧から選べます。送信の既定は同梱の 705STANDARD。空欄なら使わない）。",
-         508, 500, 300, 84, -1);
-    button(IDOK, L"OK", K_BUTTON, 818, 540, 80, 36);
-    button(IDCANCEL, L"やめる", K_BUTTON, 904, 540, 80, 36);
+         L"送信 EQ は taikou-test1-1 で作るファイル（eq フォルダーに機種ごとに置くと一覧から選べます。既定は同梱の 705STANDARD。空欄なら使わない）。受信側にイコライザーは要りません。",
+         508, 462, 300, 84, -1);
+    button(IDOK, L"OK", K_BUTTON, 818, 508, 80, 36);
+    button(IDCANCEL, L"やめる", K_BUTTON, 904, 508, 80, 36);
 
     if (dlg_run(in)) {
         wput_int(L"in", rd_device(in));
@@ -1355,8 +1351,6 @@ static void radio_settings(void)
         wchar_t ep2[260];
         GetWindowTextW(txeq, ep2, 260);
         WritePrivateProfileStringW(L"radio", L"tx_eq", ep2, s_ini);
-        GetWindowTextW(rxeq, ep2, 260);
-        WritePrivateProfileStringW(L"radio", L"rx_eq", ep2, s_ini);
         wput_int(L"relay_to_radio", tg_get(n2r));
         wput_int(L"relay_keep_src", tg_get(keep));
         wput_int(L"relay_commands", tg_get(cmd));
