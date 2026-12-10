@@ -31,6 +31,8 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/m17_gui.c")
     target_link_libraries(m17_pc PRIVATE m17_core comctl32 shell32)
     add_custom_command(TARGET m17_pc POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory
                        "${CMAKE_CURRENT_LIST_DIR}/hosts" "$<TARGET_FILE_DIR:m17_pc>/hosts")
+    add_custom_command(TARGET m17_pc POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory
+                       "${CMAKE_CURRENT_LIST_DIR}/eq" "$<TARGET_FILE_DIR:m17_pc>/eq")   # equalizers, one per radio
     target_link_options(m17_pc PRIVATE -municode)
 endif()
 
