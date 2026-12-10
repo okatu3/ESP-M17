@@ -707,10 +707,7 @@ static bool contains_ci(const char *hay, const char *needle)
 
 static void fill_reflectors(void)
 {
-    wchar_t wf[64];
-    char flt[192];
-    GetWindowTextW(ctl(ID_FILTER), wf, 64);
-    WideCharToMultiByte(CP_UTF8, 0, wf, -1, flt, sizeof(flt), NULL, NULL);
+    const char *flt = "";                        /* (the filter field was taken out: every reflector is listed) */
     HWND cb = ctl(ID_REFL);
     SendMessageW(cb, WM_SETREDRAW, FALSE, 0);
     SendMessageW(cb, CB_RESETCONTENT, 0, 0);
@@ -746,7 +743,6 @@ static void pick_reflector(void)
 
 static void select_reflector(const char *name)    /* show the list unfiltered and select NAME */
 {
-    SetWindowTextW(ctl(ID_FILTER), L"");
     fill_reflectors();
     for (int i = 0; i < s_shown_n; ++i) {
         if (!_stricmp(s_refl[s_shown[i]].name, name)) {
@@ -829,7 +825,6 @@ static void load_settings(void)
     ini_get(L"port", L"17000", ID_PORT);
     ini_get(L"callsign", L"", ID_CALL);
     ini_get(L"dest", L"@ALL", ID_DEST);
-    ini_get(L"filter", L"", ID_FILTER);
     int mod = GetPrivateProfileIntW(L"m17_pc", L"module", 0, s_ini);
     SendMessageW(ctl(ID_MODULE), CB_SETCURSEL, (WPARAM)(mod >= 0 && mod < 26 ? mod : 0), 0);
     int mic = GetPrivateProfileIntW(L"m17_pc", L"mic", -1, s_ini);
@@ -845,7 +840,6 @@ static void save_settings(void)
     ini_put(L"port", ID_PORT);
     ini_put(L"callsign", ID_CALL);
     ini_put(L"dest", ID_DEST);
-    ini_put(L"filter", ID_FILTER);
     wchar_t v[16];
     swprintf(v, 16, L"%d", (int)SendMessageW(ctl(ID_MODULE), CB_GETCURSEL, 0, 0));
     WritePrivateProfileStringW(L"m17_pc", L"module", v, s_ini);
@@ -1474,7 +1468,7 @@ static void delete_reflector(void)
 /* ---------------------------------------------------------------- connect / PTT */
 static void set_enabled_fields(bool on)
 {
-    static const int ids[] = { ID_FILTER, ID_REFL, ID_HOST, ID_PORT, ID_MODULE, ID_CALL, ID_DEST, ID_MIC, ID_SAVE, ID_DEL,
+    static const int ids[] = { ID_REFL, ID_HOST, ID_PORT, ID_MODULE, ID_CALL, ID_DEST, ID_MIC, ID_SAVE, ID_DEL,
                                ID_MODE, ID_RADIOSET };
     for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i) {
         EnableWindow(ctl(ids[i]), on);
@@ -2014,14 +2008,18 @@ static void create_main(void)
     SendMessageW(md, CB_SETCURSEL, 0, 0);
     SendMessageW(md, CB_SETDROPPEDWIDTH, S(260), 0);
     y += 36;
-    label(L"絞り込み", 34, y, 78);
-    field(ID_FILTER, 114, y, 227, 63, false, false);
-    y += 36;
     label(L"リフレクター", 34, y, 78);
-    HWND rf = combo(ID_REFL, 114, y, 143, CBS_DROPDOWNLIST);
+    HWND rf = combo(ID_REFL, 114, y, 227, CBS_DROPDOWNLIST);
     SendMessageW(rf, CB_SETDROPPEDWIDTH, S(560), 0);
-    HWND ad = button(ID_ADD, L"追加", K_BUTTON, 263, y + 3, 40, 26);
-    HWND dl = button(ID_DEL, L"削除", K_BUTTON, 307, y + 3, 40, 26);
+    y += 36;
+    label(L"モジュール", 34, y, 78);
+    HWND mo = combo(ID_MODULE, 114, y, 70, CBS_DROPDOWNLIST);
+    for (int i = 0; i < 26; ++i) {
+        wchar_t m[2] = { (wchar_t)(L'A' + i), 0 };
+        SendMessageW(mo, CB_ADDSTRING, 0, (LPARAM)m);
+    }
+    HWND ad = button(ID_ADD, L"追加", K_BUTTON, 198, y + 3, 44, 26);
+    HWND dl = button(ID_DEL, L"削除", K_BUTTON, 248, y + 3, 44, 26);
     SendMessageW(ad, WM_SETFONT, (WPARAM)s_small, TRUE);
     SendMessageW(dl, WM_SETFONT, (WPARAM)s_small, TRUE);
     y += 36;
@@ -2038,13 +2036,6 @@ static void create_main(void)
     label(L"宛先", 387, y, 74);
     field(ID_DEST, 463, y, 120, 9, true, false);
     SetWindowTextW(ctl(ID_DEST), L"@ALL");
-    y += 36;
-    label(L"モジュール", 387, y, 74);
-    HWND mo = combo(ID_MODULE, 463, y, 70, CBS_DROPDOWNLIST);
-    for (int i = 0; i < 26; ++i) {
-        wchar_t m[2] = { (wchar_t)(L'A' + i), 0 };
-        SendMessageW(mo, CB_ADDSTRING, 0, (LPARAM)m);
-    }
     y += 36;
     label(L"マイク", 387, y, 74);
     HWND mc = combo(ID_MIC, 463, y, 178, CBS_DROPDOWNLIST);
@@ -2065,7 +2056,6 @@ static void create_main(void)
 
     /* under the two cards: what the fields take */
     s_cur_bg = C_BG;
-    note(L"絞り込み：名前・ホスト・説明の一部", 22, FORM_R.bottom + 5, 330, 18, -1);
     HWND ch = add(L"STATIC", L"コールサイン・宛先は 9 文字まで", SS_RIGHT | SS_NOPREFIX, 440, FORM_R.bottom + 5, 214, 18, -1);
     SendMessageW(ch, WM_SETFONT, (WPARAM)s_small, TRUE);
     set_color(ch, L"fg", C_MUTED);
@@ -2108,11 +2098,6 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_COMMAND:
         switch (LOWORD(wp)) {
-        case ID_FILTER:
-            if (HIWORD(wp) == EN_CHANGE) {
-                fill_reflectors();
-            }
-            return 0;
         case ID_REFL:
             if (HIWORD(wp) == CBN_SELCHANGE) {
                 pick_reflector();
