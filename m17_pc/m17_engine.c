@@ -768,11 +768,13 @@ static void tx_finish(double t)
 
 /* ---------------------------------------------------------------- radio mode: decoded RF frames -> the RX path */
 static uint16_t s_rad_sid = 1;
+static uint16_t s_rad_fn;                 /* FN of the last stream frame passed on (a lost frame takes the next) */
 static struct {
     unsigned frames;
     double evm_sum;
     float evm_max;
     unsigned muted;                       /* bad frames replaced by silence (mute_viterbi / mute_evm) */
+    unsigned lost;                        /* frames the FEC could not decode (m17_rf_stream_ok) */
 } RS;
 
 static struct {
@@ -817,8 +819,8 @@ static void radio_events(double t)
                 rx_finish(e->signal_lost ? " (signal lost)" : "");
             }
             if (RS.frames) {
-                logf_("    RF: %u frames, EVM avg %.3f max %.3f, muted %u", RS.frames, RS.evm_sum / RS.frames,
-                      RS.evm_max, RS.muted);
+                logf_("    RF: %u frames, EVM avg %.3f max %.3f, muted %u, lost %u", RS.frames, RS.evm_sum / RS.frames,
+                      RS.evm_max, RS.muted, RS.lost);
                 if (s_cfg.rc.rx_if) {
                     logf_("    IF: frequency offset %+.0f Hz", radio_stats(s_radio)->if_offset_hz);
                 }
@@ -873,17 +875,27 @@ static void radio_events(double t)
         k.s.fn = e->s.fn;
         k.s.last = e->s.last;
         memcpy(k.s.payload, e->s.payload, 16);
-        if (s_cfg.rc.mute_viterbi > 0 && type == M17_TYPE_V3200 &&
-            ((float)e->s.viterbi_cost / 65535.0f > s_cfg.rc.mute_viterbi || e->evm > s_cfg.rc.mute_evm)) {
+        if (!m17_rf_stream_ok(&e->s)) {                    /* not decodable: FN, end bit and payload unknown */
+            RS.lost++;
+            if (type != M17_TYPE_V3200) {
+                continue;                                  /* dropped: a gap in the FNs */
+            }
+            k.s.fn = (uint16_t)((s_rad_fn + 1) & 0x7FFF);  /* a substitute in its place: silence */
+            k.s.last = false;
+            memcpy(k.s.payload, s_sil3200, 8);
+            memcpy(k.s.payload + 8, s_sil3200, 8);
+        } else if (s_cfg.rc.mute_viterbi > 0 && type == M17_TYPE_V3200 &&
+                   ((float)e->s.viterbi_cost / 65535.0f > s_cfg.rc.mute_viterbi || e->evm > s_cfg.rc.mute_evm)) {
             memcpy(k.s.payload, s_sil3200, 8);            /* bad frame: silence instead of a chirp */
             memcpy(k.s.payload + 8, s_sil3200, 8);
             RS.muted++;
         }
+        s_rad_fn = k.s.fn;
         RS.frames++;
         RS.evm_sum += e->evm;
         RS.evm_max = e->evm > RS.evm_max ? e->evm : RS.evm_max;
         rx_stream(&k, t, true);
-        if (e->s.last) {
+        if (k.s.last) {
             s_rad_sid++;
         }
     }

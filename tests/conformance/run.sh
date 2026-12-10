@@ -15,7 +15,8 @@ if [ ! -d "$SUITE" ]; then
 fi
 (cd "$SUITE" && go build -o "$CACHE/m17harness" ./cmd/m17harness)
 REV=$(git -C "$HERE" rev-parse --short HEAD 2>/dev/null || echo unknown)
-(cd "$HERE/adapter" && go build -ldflags "-X main.commit=$REV" -o "$CACHE/adapter-esp-m17" .)
+# -a: the adapter #includes the core .c files, whose changes the Go build cache does not see
+(cd "$HERE/adapter" && go build -a -ldflags "-X main.commit=$REV" -o "$CACHE/adapter-esp-m17" .)
 cd "$SUITE"
 set +e
 "$CACHE/m17harness" run -adapter "$CACHE/adapter-esp-m17" -json "$CACHE/report.json" -record "$CACHE/passing.json" "$@"

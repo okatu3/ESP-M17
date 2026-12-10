@@ -241,7 +241,9 @@ func handle(req request) (map[string]any, error) {
 		cs := C.CString(s)
 		defer C.free(unsafe.Pointer(cs))
 		var a [6]C.uint8_t
-		C.m17_encode_call(cs, &a[0])
+		if !C.m17_encode_call(cs, &a[0]) {
+			return map[string]any{"rejected": "m17_encode_call refused it"}, nil
+		}
 		return map[string]any{"address": bytesOut(goU8(a[:]))}, nil
 
 	case "callsign_decode":
@@ -598,6 +600,9 @@ func decodePCM(pcm []C.int16_t) (map[string]any, error) {
 	pls := []bitsJSON{}
 	eos := false
 	stream := false
+	nstream := 0
+	var lich C.m17_lich_asm_t
+	C.m17_lich_reset(&lich)
 	for i := 0; i < n; i++ {
 		f := &frames[i]
 		switch f._type {
@@ -615,6 +620,16 @@ func decodePCM(pcm []C.int16_t) (map[string]any, error) {
 			stream = true
 			var r C.m17_stream_rx_t
 			C.m17_rf_decode_stream(&f.soft[0], &r)
+			idx := nstream
+			nstream++
+			if _, seen := res["lsf"]; !seen && bool(C.m17_lich_push(&lich, &r)) {
+				res["lsf"] = bytesOut(goU8(lich.lsf[:]))
+				res["lsf_crc_ok"] = true
+				res["lsf_complete_frame"] = idx
+			}
+			if !C.m17_rf_stream_ok(&r) {
+				continue // lost: not delivered
+			}
 			fn := int(r.fn)
 			if r.last {
 				fn |= 0x8000

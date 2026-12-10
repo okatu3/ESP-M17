@@ -181,8 +181,9 @@ static void read_frame(m17_demod_t *d, const int8_t *p, m17_sync_info_t *info, u
         if (fabsf(g) < 1e-6f) {
             break;
         }
-        for (int k = 0; k < M17_SYMS_PER_FRAME; ++k) {
-            y[k] = Yf(d, d->sync_at - (uint64_t)(M17_SPS * 7) + (uint64_t)(M17_SPS * k), f);
+        for (int k = 0; k < M17_SYMS_PER_FRAME; ++k) {     /* along the learned clock drift */
+            float fk = f + d->drift * (float)(k - 7) / (float)M17_SYMS_PER_FRAME;
+            y[k] = Yf(d, d->sync_at - (uint64_t)(M17_SPS * 7) + (uint64_t)(M17_SPS * k), fk);
         }
         for (int pass = 0; pass < 2; ++pass) {
             float sx = 0, sy = 0, sxx = 0, sxy = 0, ig = 1.0f / g;
@@ -289,7 +290,7 @@ static bool emit_frame(m17_demod_t *d, bool from_search)
             read_frame(d, P_STR, &info, soft);
             m17_rf_decode_stream(soft, &r);
             /* 24 punctured bits cost 12 units by themselves; random data costs well over 100 */
-            if (r.lich_cnt < 0 || r.golay_errors > 4 || r.viterbi_cost > 40u * 65535u) {
+            if (r.lich_cnt < 0 || r.golay_errors > 4 || !m17_rf_stream_ok(&r)) {
                 return false;
             }
             d->type = info.type = M17_FR_STREAM;
@@ -298,6 +299,10 @@ static bool emit_frame(m17_demod_t *d, bool from_search)
     } else {
         read_frame(d, pattern(d->type), &info, soft);
         info.type = d->type;
+        /* clock drift: how far this burst was from where it was expected, smoothed (+-3000 ppm at most) */
+        float err = (float)((double)d->sync_at + info.timing - d->pred_pos);
+        d->drift += 0.5f * err;
+        d->drift = d->drift > 6.0f ? 6.0f : (d->drift < -6.0f ? -6.0f : d->drift);
     }
     d->sync_pos = (double)d->sync_at + info.timing;
     d->cb(d->ctx, &info, soft);
@@ -376,6 +381,7 @@ void m17_demod_push(m17_demod_t *d, const int16_t *x, int n)
             }
             if (s > d->thr_search && fabsf(g) >= d->min_gain && fabsf(dc) < 3.0f * fabsf(g)) {
                 d->state = 1;                          /* noise finds bursts too: DCD only once it decodes */
+                d->drift = 0;
                 d->best = cov;
                 d->best_at = now;
                 d->type = t;
@@ -398,7 +404,7 @@ void m17_demod_push(m17_demod_t *d, const int16_t *x, int n)
             break;
         }
         case 2:                                        /* wait for the 184 payload symbols */
-            if (now >= d->sync_at + (uint64_t)(M17_SPS * (M17_SYMS_PER_FRAME - M17_SYNC_SYMS)) + 3) {   /* +3: interpolation */
+            if (now >= d->sync_at + (uint64_t)(M17_SPS * (M17_SYMS_PER_FRAME - M17_SYNC_SYMS)) + 10) {  /* interpolation, drift */
                 d->state = emit_frame(d, d->from_search) ? 3 : 0;
                 if (d->state == 3) {
                     dcd_mark(d, now, DCD_HANG);        /* a frame: the next one (or an EoT) follows */
@@ -407,7 +413,7 @@ void m17_demod_push(m17_demod_t *d, const int16_t *x, int n)
             }
             break;
         case 3: {                                      /* next burst 192 symbols on (predicted), type from +-1 */
-            double pos = d->sync_pos + M17_SPS * M17_SYMS_PER_FRAME;
+            double pos = d->sync_pos + M17_SPS * M17_SYMS_PER_FRAME + d->drift;
             uint64_t exp = (uint64_t)floor(pos + 0.5);
             if (now < exp + 4) {
                 break;
@@ -425,6 +431,7 @@ void m17_demod_push(m17_demod_t *d, const int16_t *x, int n)
             uint64_t at = exp;
             if (best > d->thr_track) {
                 d->sync_at = at;
+                d->pred_pos = pos;
                 d->type = bt;
                 if (bt == M17_FR_EOT) {
                     emit_frame(d, false);

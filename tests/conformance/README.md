@@ -21,25 +21,28 @@ Needs Go 1.24+, gcc and git (Linux, macOS or WSL). The suite is cloned once into
 - `baseline.json` — the vectors that pass today. `run.sh` exits 1 if one of them fails (a regression) and lists new passes;
   after a fix, copy `.cache/passing.json` over it.
 
-## Result / 結果 (main f6bb62c, 2026-12-10)
+## Result / 結果 (2026-12-10)
 
 |  | pass | fail | skip | info |
 |---|---|---|---|---|
-| layer 1 building blocks | 556 | 13 | 42 | 8 |
+| layer 1 building blocks | 569 | 0 | 42 | 8 |
 | layer 2 frames | 80 | 0 | 83 | 0 |
-| layer 3 whole transmissions | 6 | 4 | 11 | 0 |
+| layer 3 whole transmissions | 9 | 1 | 11 | 0 |
 | layer 4 decoder robustness | 34 | 0 | 23 | 3 |
-| layer 5 baseband | 27 | 8 | 88 | 0 |
-| total | 703 | 25 | 247 | 11 |
+| layer 5 baseband | 29 | 6 | 88 | 0 |
+| total | 721 | 7 | 247 | 11 |
 
-The coding chain (CRC, Golay, convolutional code, Viterbi, P1/P2, interleaver, randomizer, symbols), LSF and stream
-frames encode and decode exactly; clean 48 kHz baseband, frequency offset, deviation error, inverted polarity and noise decode.
+Everything ESP-M17 implements passes: the coding chain (CRC, Golay, convolutional code, Viterbi, P1/P2, interleaver,
+randomizer, symbols), callsigns, LSF and stream frames, late entry (LSF from the LICH), and 48 kHz baseband with
+frequency offset, clock error (±2000 ppm only in part), deviation error, inverted polarity and noise, with no wrong data delivered.
+The 7 failures are BERT, which is not implemented.
 
-Failing:
-- callsign input (13): no refusal of invalid callsigns (empty, too long, bad characters, `#` rules), `@all` in lowercase.
-- late entry (3): the LSF rebuilt from the LICH lives in `m17_pc/m17_engine.c`, not in the core, so the core cannot do it.
-- clock error ±2000 ppm (2): frames decoded with errors are delivered instead of dropped ("nothing delivered may be wrong").
-- BERT (7): not implemented.
+First run on main f6bb62c: 703 pass, 25 fail. Fixed since:
+- callsign input (13): `m17_encode_call` now refuses invalid callsigns (returns false) and takes `@all` in any case.
+- late entry (3): the LSF from the LICH moved from `m17_pc/radio_win.c` into the core (`m17_lich_push`); the ESP32 uses it too.
+- clock error ±2000 ppm (2): frames the FEC could not decode were delivered. `m17_rf_stream_ok` now marks them lost
+  (m17_pc relays silence with the next FN instead; the ESP32 mutes them and ignores their end bit), and the demodulator
+  learns the clock drift and reads each frame along it (at +500 ppm the EVM drops from about 0.1 to 0.01).
 
 Skipped: packet mode (on PR #4, not in main yet), BERT, P3, data type specifier, 24 kHz baseband (the modem runs at 48 kHz only),
 `baseband_encode`.

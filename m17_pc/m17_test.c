@@ -42,6 +42,13 @@ int main(void)
         }
         m17_encode_call("@ALL", b);
         CHECK(!memcmp(b, "\xFF\xFF\xFF\xFF\xFF\xFF", 6), "@ALL = FF FF FF FF FF FF");
+        CHECK(m17_encode_call("@all", b) && !memcmp(b, "\xFF\xFF\xFF\xFF\xFF\xFF", 6), "@all = broadcast too");
+        CHECK(m17_encode_call("n0call", b) && !memcmp(b, "\x00\x00\x4B\x13\xD1\x06", 6), "lowercase = uppercase");
+        const char *bad[] = { "", " ", "         ", "ABCDEFGHIJ", "N0CALL!", "A@B", "@ALLX", "#", "# ", "##A", "#ABCDEFGHI" };
+        for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+            CHECK(!m17_encode_call(bad[i], b), "callsign \"%s\" is refused", bad[i]);
+        }
+        CHECK(m17_encode_call("ABC      ", b), "trailing spaces are padding");
     }
 
     /* control packets */

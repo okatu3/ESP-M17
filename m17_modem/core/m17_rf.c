@@ -322,3 +322,30 @@ void m17_rf_decode_stream(const uint16_t soft[M17_PAYLOAD_BITS], m17_stream_rx_t
     out->last = (f & 0x8000) != 0;
     memcpy(out->payload, c + 2, 16);
 }
+
+bool m17_rf_stream_ok(const m17_stream_rx_t *r)
+{
+    return r->viterbi_cost <= M17_STREAM_MAX_COST;
+}
+
+void m17_lich_reset(m17_lich_asm_t *a)
+{
+    memset(a, 0, sizeof(*a));
+}
+
+bool m17_lich_push(m17_lich_asm_t *a, const m17_stream_rx_t *r)
+{
+    if (r->lich_cnt < 0 || r->lich_cnt > 5) {
+        return false;
+    }
+    memcpy(a->lsf + 5 * r->lich_cnt, r->lich, 5);
+    a->mask |= (uint8_t)(1u << r->lich_cnt);
+    if (a->mask != 0x3F) {
+        return false;
+    }
+    if (m17_crc(a->lsf, M17_LSF_BYTES) == 0) {
+        return true;
+    }
+    a->mask = (uint8_t)(1u << r->lich_cnt);
+    return false;
+}

@@ -57,9 +57,9 @@ struct radio {
     unsigned seed;
     /* receive */
     bool in_call, have_lsf;
-    uint8_t lsf[M17_LSF_BYTES], lich[M17_LSF_BYTES];
+    uint8_t lsf[M17_LSF_BYTES];
+    m17_lich_asm_t lich;                   /* late entry: the LSF from the LICH chunks */
     uint8_t lsf_tx[M17_LSF_BYTES];
-    unsigned lich_mask;
     radio_evt_t ev[EVN];
     int nev;
     radio_stats_t st;
@@ -222,12 +222,7 @@ static void end_call(radio_t *r, bool lost)
         emit(r, &e);
     }
     r->in_call = r->have_lsf = false;
-    r->lich_mask = 0;
-}
-
-static bool lsf_crc_ok(const uint8_t *l)
-{
-    return m17_crc(l, 28) == (uint16_t)(l[28] << 8 | l[29]);
+    m17_lich_reset(&r->lich);
 }
 
 static void on_frame(void *ctx, const m17_sync_info_t *info, const uint16_t *soft)
@@ -269,24 +264,16 @@ static void on_frame(void *ctx, const m17_sync_info_t *info, const uint16_t *sof
     if (!r->in_call) {                    /* joined late: rebuild the LSF from the LICH chunks */
         r->in_call = true;
         r->have_lsf = false;
-        r->lich_mask = 0;
+        m17_lich_reset(&r->lich);
     }
-    if (!r->have_lsf && e.s.lich_cnt >= 0) {
-        memcpy(r->lich + 5 * e.s.lich_cnt, e.s.lich, 5);
-        r->lich_mask |= 1u << e.s.lich_cnt;
-        if (r->lich_mask == 0x3F) {
-            if (lsf_crc_ok(r->lich)) {
-                memcpy(r->lsf, r->lich, sizeof(r->lsf));
-                r->have_lsf = true;
-                radio_evt_t l = e;
-                l.kind = RE_LSF;
-                l.have_lsf = l.lsf_from_lich = true;
-                memcpy(l.lsf, r->lsf, sizeof(l.lsf));
-                emit(r, &l);
-            } else {
-                r->lich_mask = 0;
-            }
-        }
+    if (!r->have_lsf && m17_lich_push(&r->lich, &e.s)) {
+        memcpy(r->lsf, r->lich.lsf, sizeof(r->lsf));
+        r->have_lsf = true;
+        radio_evt_t l = e;
+        l.kind = RE_LSF;
+        l.have_lsf = l.lsf_from_lich = true;
+        memcpy(l.lsf, r->lsf, sizeof(l.lsf));
+        emit(r, &l);
     }
     e.have_lsf = r->have_lsf;
     memcpy(e.lsf, r->lsf, sizeof(e.lsf));
