@@ -1215,7 +1215,7 @@ static void radio_settings(void)
     HWND out = combo(RD_OUT, 122, y, 354, CBS_DROPDOWNLIST);
     rd_devices(out, false, c.out_device);
 
-    y = dlg_card(12, 140, 480, 196, L"PTT と送信");
+    y = dlg_card(12, 140, 480, 210, L"PTT と送信");
     label(L"PTT", 28, y, 90);
     HWND ptt = combo(RD_PTT, 122, y, 170, CBS_DROPDOWNLIST);
     static const wchar_t *pn[4] = { L"なし（VOX・手動）", L"RTS", L"DTR", L"CI-V（Icom）" };
@@ -1250,7 +1250,7 @@ static void radio_settings(void)
     note(L"マイク端子・スピーカー端子では通りません（300 Hz〜3 kHz の帯域では復調できないことを試験で確認）。"
          L"USB の IC-705 は 2026-11-18 に 2 台の対向試験（ダミーロード）で、送信イコライザーを使って受信を確認しました。"
          L"送信の前に、免許の範囲か確かめてください。調整はダミーロードで。",
-         16, 350, 472, 84, -1);
+         16, 364, 472, 84, -1);
 
     /* right column */
     y = dlg_card(504, 12, 480, 270, L"中継モード（無線機で受けた通話は、いつもリフレクターへ）");
@@ -1623,14 +1623,14 @@ static void toggle_ptt(void)
  *   right   the station card, the level card (meters, last heard, notes), the switch for recordings */
 #define MAIN_W   960
 #define MAIN_H   600
-static const RECT HERO_R = { 18, 68, 657, 196 };
-static const RECT FORM_R = { 18, 208, 357, 368 }, CONN_R = { 371, 208, 657, 368 };
-static const RECT LOG_R = { 18, 394, 657, 492 };
+static const RECT HERO_R = { 18, 68, 657, 176 };
+static const RECT FORM_R = { 18, 188, 357, 372 }, CONN_R = { 371, 188, 657, 372 };
+static const RECT LOG_R = { 18, 398, 657, 492 };
 static const RECT INFO_R = { 672, 68, 942, 172 }, LEVEL_R = { 672, 186, 942, 522 };
 static const RECT METER_R = { 688, 224, 926, 276 };
 static const RECT HEARD_R = { 672, 288, 942, 440 };   /* inside the level card, under the meters */
 static card_set_t s_main_cards = {
-    { { 18, 68, 657, 196 }, { 18, 208, 357, 368 }, { 371, 208, 657, 368 }, { 18, 394, 657, 492 },
+    { { 18, 68, 657, 176 }, { 18, 188, 357, 372 }, { 371, 188, 657, 372 }, { 18, 398, 657, 492 },
       { 672, 68, 942, 172 }, { 672, 186, 942, 522 } },
     { NULL, L"接続先", L"自局", NULL, NULL, NULL }, 6, { true, false, false, true, false, false } };
 
@@ -1702,11 +1702,13 @@ static void make_summary(summary_t *s, const me_status_t *st)
     } else {
         wcscpy(s->label, mode == 2 ? L"RELAY  無線機 ⇔ リフレクター" : L"REFLECTOR");
         swprintf(s->title, 80, L"%hs %ls", name, mod);
-        swprintf(s->sub, 200, L"%ls  ·  %hs:%u%ls", state, host[0] ? host : "ホスト未設定", port,
+        wchar_t whost[128];
+        swprintf(whost, 128, host[0] ? L"%hs" : L"ホスト未設定", host);
+        swprintf(s->sub, 200, L"%ls  ·  %ls:%u%ls", state, whost, port,
                  mode == 2 && s_connected ? (st->radio_up ? L"  ·  無線機 接続" : L"  ·  無線機 未接続") : L"");
     }
 
-    swprintf(s->row[0], 80, L"%hs", call[0] ? call : "未設定");
+    swprintf(s->row[0], 80, call[0] ? L"%hs" : L"未設定", call);
     swprintf(s->row[1], 80, L"%hs", dest[0] ? dest : "@ALL");
     swprintf(s->row[2], 80, L"%ls", mic[0] ? mic : L"Windows の既定");
 
@@ -1787,9 +1789,9 @@ static void main_extra(HDC dc)
     /* the display */
     bool lit = s_sum.live || s_sum.rx || s_sum.tx;
     COLORREF dim = s_sum.tx ? C_TX : C_GREEN_DIM;
-    caps_at(dc, lit ? dim : C_MUTED, HERO_R.left + 21, HERO_R.top + 16, 400, s_sum.label);
-    hero_text(dc, lit, s_sum.tx, HERO_R.left + 19, HERO_R.top + 34, HERO_R.right - HERO_R.left - 38, 56, s_sum.title);
-    text_at(dc, s_mono, lit ? dim : C_MUTED, HERO_R.left + 21, HERO_R.top + 96, HERO_R.right - HERO_R.left - 42, 22,
+    caps_at(dc, lit ? dim : C_MUTED, HERO_R.left + 21, HERO_R.top + 12, 400, s_sum.label);
+    hero_text(dc, lit, s_sum.tx, HERO_R.left + 19, HERO_R.top + 28, HERO_R.right - HERO_R.left - 38, 48, s_sum.title);
+    text_at(dc, s_mono, lit ? dim : C_MUTED, HERO_R.left + 21, HERO_R.top + 78, HERO_R.right - HERO_R.left - 42, 22,
             s_sum.sub, DT_VCENTER);
 
     /* the station */
@@ -1992,8 +1994,8 @@ static void create_main(void)
     SendMessageW(dl, WM_SETFONT, (WPARAM)s_small, TRUE);
     y += 36;
     label(L"ホスト", 34, y, 78);
-    field(ID_HOST, 114, y, 160, 127, false, false);
-    field(ID_PORT, 282, y, 59, 5, false, false);
+    field(ID_HOST, 114, y, 153, 127, false, false);
+    field(ID_PORT, 273, y, 68, 5, false, false);
     SetWindowTextW(ctl(ID_PORT), L"17000");
 
     /* middle card: this station */
@@ -2031,8 +2033,7 @@ static void create_main(void)
 
     /* under the two cards: what the fields take */
     s_cur_bg = C_BG;
-    note(L"絞り込み：名前・ホスト・説明の一部　　追加・削除は hosts\\M17Hosts.txt に書きます", 22, FORM_R.bottom + 5, 440,
-         18, -1);
+    note(L"絞り込み：名前・ホスト・説明の一部", 22, FORM_R.bottom + 5, 330, 18, -1);
     HWND ch = add(L"STATIC", L"コールサイン・宛先は 9 文字まで", SS_RIGHT | SS_NOPREFIX, 440, FORM_R.bottom + 5, 214, 18, -1);
     SendMessageW(ch, WM_SETFONT, (WPARAM)s_small, TRUE);
     set_color(ch, L"fg", C_MUTED);
@@ -2173,7 +2174,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmd, int show)
         mono.lfPitchAndFamily = FIXED_PITCH | FF_MODERN;
         s_mono = make_font(&mono, 14, FW_NORMAL);
         mono.lfItalic = TRUE;
-        s_hero = make_font(&mono, 50, FW_BOLD);
+        s_hero = make_font(&mono, 44, FW_BOLD);
     }
 
     s_wnd = make_window(L"m17_pc", wnd_proc, L"m17_pc  -  M17（Codec 2）  リフレクター／無線機",
