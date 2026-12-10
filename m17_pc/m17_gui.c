@@ -1200,6 +1200,29 @@ static HWND rd_field(int id, const wchar_t *text, int x, int y, int w, int maxle
     return e;
 }
 
+/* An equalizer: a drop-down of the files in eq\ (one per radio, e.g. 705STANDARD.txt; more are added by putting
+ * files there), and any other path can be typed. Empty = no equalizer. */
+static HWND eq_box(int id, const wchar_t *cur, int x, int y)
+{
+    HWND cb = combo(id, x, y, 374, CBS_DROPDOWN | CBS_AUTOHSCROLL);
+    SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)L"");
+    wchar_t pat[MAX_PATH];
+    swprintf(pat, MAX_PATH, L"%ls\\eq\\*.txt", s_dir);
+    WIN32_FIND_DATAW fd;
+    HANDLE f = FindFirstFileW(pat, &fd);
+    if (f != INVALID_HANDLE_VALUE) {
+        do {
+            wchar_t n[MAX_PATH];
+            swprintf(n, MAX_PATH, L"eq\\%ls", fd.cFileName);
+            SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)n);
+        } while (FindNextFileW(f, &fd));
+        FindClose(f);
+    }
+    SendMessageW(cb, CB_LIMITTEXT, 259, 0);
+    SetWindowTextW(cb, cur);
+    return cb;
+}
+
 /* A switch with a small line under it saying what it does. */
 static HWND rd_switch(int id, const wchar_t *text, const wchar_t *sub, bool on, int x, int y, int w)
 {
@@ -1217,7 +1240,7 @@ static void radio_settings(void)
 {
     radio_cfg_t c;
     radio_cfg_from_ini(&c);
-    dlg_begin(L"m17_pc - 無線機の設定", 996, 560, 20);
+    dlg_begin(L"m17_pc - 無線機の設定", 996, 590, 20);
     wchar_t t[32];
 
     /* left column */
@@ -1296,18 +1319,18 @@ static void radio_settings(void)
     wchar_t ep[260];
     label(L"送信 EQ", 520, y, 70);
     GetPrivateProfileStringW(L"radio", L"tx_eq", EQ_705_DEFAULT, ep, 260, s_ini);
-    HWND txeq = rd_field(RD_TXEQ, ep, 594, y, 374, 259, false);
+    HWND txeq = eq_box(RD_TXEQ, ep, 594, y);
     y += 40;
     label(L"受信 EQ", 520, y, 70);
     GetPrivateProfileStringW(L"radio", L"rx_eq", L"", ep, 260, s_ini);
-    HWND rxeq = rd_field(RD_RXEQ, ep, 594, y, 374, 259, false);
+    HWND rxeq = eq_box(RD_RXEQ, ep, 594, y);
 
     s_cur_bg = C_BG;
     note(L"無線機は FM-D、DATA MOD＝USB、USB AF/IF 出力＝IF。IC-705 の実測値：送信レベル -47、戻す下限 50、補正後 30。"
-         L"EQ は taikou-test1-1 で作るファイル（送信の既定は同梱の eq\\705STANDARD.txt、受信は eq_A.txt など。空欄なら使わない）。",
-         508, 500, 300, 56, -1);
-    button(IDOK, L"OK", K_BUTTON, 818, 512, 80, 36);
-    button(IDCANCEL, L"やめる", K_BUTTON, 904, 512, 80, 36);
+         L"EQ は taikou-test1-1 で作るファイル（eq フォルダーに機種ごとに置くと一覧から選べます。送信の既定は同梱の 705STANDARD。空欄なら使わない）。",
+         508, 500, 300, 84, -1);
+    button(IDOK, L"OK", K_BUTTON, 818, 540, 80, 36);
+    button(IDCANCEL, L"やめる", K_BUTTON, 904, 540, 80, 36);
 
     if (dlg_run(in)) {
         wput_int(L"in", rd_device(in));
