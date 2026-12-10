@@ -2009,17 +2009,17 @@ static void create_main(void)
     SendMessageW(md, CB_SETDROPPEDWIDTH, S(260), 0);
     y += 36;
     label(L"リフレクター", 34, y, 78);
-    HWND rf = combo(ID_REFL, 114, y, 227, CBS_DROPDOWNLIST);
+    HWND rf = combo(ID_REFL, 114, y, 159, CBS_DROPDOWNLIST);
     SendMessageW(rf, CB_SETDROPPEDWIDTH, S(560), 0);
-    y += 36;
-    label(L"モジュール", 34, y, 78);
-    HWND mo = combo(ID_MODULE, 114, y, 70, CBS_DROPDOWNLIST);
+    HWND mo = combo(ID_MODULE, 279, y, 62, CBS_DROPDOWNLIST);   /* the module, right of the reflector */
     for (int i = 0; i < 26; ++i) {
         wchar_t m[2] = { (wchar_t)(L'A' + i), 0 };
         SendMessageW(mo, CB_ADDSTRING, 0, (LPARAM)m);
     }
-    HWND ad = button(ID_ADD, L"追加", K_BUTTON, 198, y + 3, 44, 26);
-    HWND dl = button(ID_DEL, L"削除", K_BUTTON, 248, y + 3, 44, 26);
+    y += 36;
+    HWND ad = button(ID_ADD, L"追加", K_BUTTON, 114, y + 3, 50, 26);
+    HWND dl = button(ID_DEL, L"削除", K_BUTTON, 170, y + 3, 50, 26);
+    note(L"一覧へ（hosts フォルダー）", 228, y + 9, 113, 18, -1);
     SendMessageW(ad, WM_SETFONT, (WPARAM)s_small, TRUE);
     SendMessageW(dl, WM_SETFONT, (WPARAM)s_small, TRUE);
     y += 36;
