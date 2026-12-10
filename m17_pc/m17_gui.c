@@ -1104,6 +1104,19 @@ static int rini(const wchar_t *key, int def)
     return (int)GetPrivateProfileIntW(L"radio", key, def, s_ini);
 }
 
+#define EQ_705_DEFAULT L"eq\\705STANDARD.txt"
+
+static void eq_path(const wchar_t *in, char *out, size_t size)   /* relative -> next to the program */
+{
+    wchar_t full[MAX_PATH];
+    if (in[0] && !(in[0] == L'\\' || in[0] == L'/' || in[1] == L':')) {
+        swprintf(full, MAX_PATH, L"%ls\\%ls", s_dir, in);
+    } else {
+        swprintf(full, MAX_PATH, L"%ls", in);
+    }
+    WideCharToMultiByte(CP_ACP, 0, full, -1, out, (int)size, NULL, NULL);
+}
+
 static void radio_cfg_from_ini(radio_cfg_t *c)
 {
     radio_default_cfg(c);
@@ -1135,10 +1148,12 @@ static void radio_cfg_from_ini(radio_cfg_t *c)
     c->pre_radio.preemph_us = rini(L"radio_preemph_us", 5000);
     /* equalizers learned with taikou-test1-1 (eq_A_tx.txt / eq_A.txt): only with the USB radio */
     wchar_t p[260];
-    GetPrivateProfileStringW(L"radio", L"tx_eq", L"", p, 260, s_ini);
-    WideCharToMultiByte(CP_ACP, 0, p, -1, c->tx_eq, sizeof(c->tx_eq), NULL, NULL);
+    /* the default transmit equalizer is the one shipped in eq\ (eq_A_tx.txt of taikou-test1-1, the IC-705 that
+     * worked on 2026-11-18); a path without a drive is taken from the program's folder */
+    GetPrivateProfileStringW(L"radio", L"tx_eq", EQ_705_DEFAULT, p, 260, s_ini);
+    eq_path(p, c->tx_eq, sizeof(c->tx_eq));
     GetPrivateProfileStringW(L"radio", L"rx_eq", L"", p, 260, s_ini);
-    WideCharToMultiByte(CP_ACP, 0, p, -1, c->rx_eq, sizeof(c->rx_eq), NULL, NULL);
+    eq_path(p, c->rx_eq, sizeof(c->rx_eq));
     if (!c->rx_if) {
         c->tx_eq[0] = c->rx_eq[0] = 0;
     }
@@ -1280,16 +1295,16 @@ static void radio_settings(void)
     y += 40;
     wchar_t ep[260];
     label(L"送信 EQ", 520, y, 70);
-    MultiByteToWideChar(CP_ACP, 0, c.tx_eq, -1, ep, 260);
+    GetPrivateProfileStringW(L"radio", L"tx_eq", EQ_705_DEFAULT, ep, 260, s_ini);
     HWND txeq = rd_field(RD_TXEQ, ep, 594, y, 374, 259, false);
     y += 40;
     label(L"受信 EQ", 520, y, 70);
-    MultiByteToWideChar(CP_ACP, 0, c.rx_eq, -1, ep, 260);
+    GetPrivateProfileStringW(L"radio", L"rx_eq", L"", ep, 260, s_ini);
     HWND rxeq = rd_field(RD_RXEQ, ep, 594, y, 374, 259, false);
 
     s_cur_bg = C_BG;
     note(L"無線機は FM-D、DATA MOD＝USB、USB AF/IF 出力＝IF。IC-705 の実測値：送信レベル -47、戻す下限 50、補正後 30。"
-         L"EQ は taikou-test1-1 で作るファイル（送信 eq_A_tx.txt、受信 eq_A.txt。空欄なら使わない）。",
+         L"EQ は taikou-test1-1 で作るファイル（送信の既定は同梱の eq\\705STANDARD.txt、受信は eq_A.txt など。空欄なら使わない）。",
          508, 500, 300, 56, -1);
     button(IDOK, L"OK", K_BUTTON, 818, 512, 80, 36);
     button(IDCANCEL, L"やめる", K_BUTTON, 904, 512, 80, 36);
