@@ -26,27 +26,48 @@ static int char_value(char c)
         c = (char)(c - 'a' + 'A');
     }
     const char *p = strchr(CHARSET, c);
-    return (p && c) ? (int)(p - CHARSET) : 0;
+    return (p && c) ? (int)(p - CHARSET) : -1;
 }
 
-void m17_encode_call(const char *call, uint8_t out[6])
+/* Spec 2.2.0 Appendix A: lowercase is taken as uppercase, "@ALL" (any case) is the broadcast address, "#" + 1..8
+ * characters is a hash address. Refused (false): a character outside the alphabet, no character other than spaces,
+ * more than 9 characters (8 after "#"). A refused callsign still gives an address (bad characters as spaces, cut to
+ * length), as before, so callers that ignore the result keep working. */
+bool m17_encode_call(const char *call, uint8_t out[6])
 {
-    if (!strcmp(call, "@ALL")) {
+    bool ok = true;
+    if (call[0] == '@' && strlen(call) == 4 && char_value(call[1]) == 1 && char_value(call[2]) == 12 &&
+        char_value(call[3]) == 12) {                 /* "@ALL", any case (A = 1, L = 12) */
         memset(out, 0xFF, 6);
-        return;
+        return true;
     }
     /* "#NAME" (e.g. #PARROT, #BOOT): the spec's hash-address range, 40^9 + the base-40 value of NAME */
     bool hash = call[0] == '#';
     if (hash) {
         ++call;
     }
-    uint64_t v = 0;
+    size_t max = hash ? 8u : 9u;
     size_t n = strlen(call);
-    if (n > (hash ? 8u : 9u)) {
-        n = hash ? 8u : 9u;
+    while (n > max && call[n - 1] == ' ') {       /* trailing spaces are padding */
+        --n;
     }
+    if (n > max) {
+        ok = false;
+        n = max;
+    }
+    uint64_t v = 0;
+    bool blank = true;
     for (size_t i = n; i-- > 0;) {                /* the first character is the least significant digit */
-        v = v * 40 + (uint64_t)char_value(call[i]);
+        int c = char_value(call[i]);
+        if (c < 0) {
+            ok = false;
+            c = 0;
+        }
+        blank = blank && c == 0;
+        v = v * 40 + (uint64_t)c;
+    }
+    if (blank) {
+        ok = false;
     }
     if (hash) {
         v += M17_HASH_BASE;
@@ -55,6 +76,7 @@ void m17_encode_call(const char *call, uint8_t out[6])
         out[i] = (uint8_t)(v & 0xFF);
         v >>= 8;
     }
+    return ok;
 }
 
 void m17_decode_call(const uint8_t in[6], char out[M17_CALL_LEN])
