@@ -904,6 +904,11 @@ void app_set_mode(ui_mode_t m)
 
 void app_set_dst(const char *dst, bool once)
 {
+    uint8_t addr[6];
+    if (!m17_encode_call(dst, addr)) {
+        printf("destination \"%s\" not set: not a valid M17 address (A-Z 0-9 - / . space, 9 at most; @ALL; #NAME)\n", dst);
+        return;
+    }
     if (once) {
         if (!s_dst_once) {
             snprintf(s_dst_prev, sizeof(s_dst_prev), "%s", s_dst);
@@ -933,6 +938,11 @@ void app_send_command(const char *dst)
 
 void app_set_call(const char *call)
 {
+    uint8_t addr[6];
+    if (!m17_encode_call(call, addr) || call[0] == '#' || call[0] == '@') {
+        printf("callsign \"%s\" not set: not a valid M17 callsign (A-Z 0-9 - / . space, 9 at most)\n", call);
+        return;
+    }
     snprintf(s_call, sizeof(s_call), "%s", call);
     settings_save();
     printf("callsign %s (saved)\n", s_call);
@@ -1097,9 +1107,7 @@ static void console_task(void *arg)
                 c[i] = (char)(ch >= 'a' && ch <= 'z' ? ch - 32 : ch);
             }
             if (c[0]) {
-                strcpy(s_call, c);
-                settings_save();
-                printf("callsign %s (saved)\n", s_call);
+                app_set_call(c);
             }
         } else if (!strncmp(line, "lvl ", 4)) {
             app_set_tx_level((float)atof(line + 4));

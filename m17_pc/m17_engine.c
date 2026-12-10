@@ -769,6 +769,7 @@ static void tx_finish(double t)
 /* ---------------------------------------------------------------- radio mode: decoded RF frames -> the RX path */
 static uint16_t s_rad_sid = 1;
 static uint16_t s_rad_fn;                 /* FN of the last stream frame passed on (a lost frame takes the next) */
+static bool s_rad_fn_ok;                  /* s_rad_fn belongs to the call on the air now */
 static struct {
     unsigned frames;
     double evm_sum;
@@ -827,6 +828,7 @@ static void radio_events(double t)
             }
             memset(&RS, 0, sizeof(RS));
             s_rad_sid++;
+            s_rad_fn_ok = false;
             continue;
         }
         char src[M17_CALL_LEN] = "?", dst[M17_CALL_LEN] = "?";
@@ -858,6 +860,7 @@ static void radio_events(double t)
                     rx_finish(" (new call)");
                 }
                 s_rad_sid++;
+                s_rad_fn_ok = false;
                 memset(&RS, 0, sizeof(RS));
                 logf_("RF  LSF %s to %s, level %.0f%s", src, dst, fabsf(e->gain),
                       e->gain < 0 ? "  inverted (the other station may tick its invert option)" : "");
@@ -877,8 +880,8 @@ static void radio_events(double t)
         memcpy(k.s.payload, e->s.payload, 16);
         if (!m17_rf_stream_ok(&e->s)) {                    /* not decodable: FN, end bit and payload unknown */
             RS.lost++;
-            if (type != M17_TYPE_V3200) {
-                continue;                                  /* dropped: a gap in the FNs */
+            if (type != M17_TYPE_V3200 || !s_rad_fn_ok) {
+                continue;                                  /* dropped: a gap in the FNs (or no FN yet this call) */
             }
             k.s.fn = (uint16_t)((s_rad_fn + 1) & 0x7FFF);  /* a substitute in its place: silence */
             k.s.last = false;
@@ -891,6 +894,7 @@ static void radio_events(double t)
             RS.muted++;
         }
         s_rad_fn = k.s.fn;
+        s_rad_fn_ok = !k.s.last;
         RS.frames++;
         RS.evm_sum += e->evm;
         RS.evm_max = e->evm > RS.evm_max ? e->evm : RS.evm_max;

@@ -249,6 +249,15 @@ int main(int argc, char **argv)
         }
         snprintf(c.host, sizeof(c.host), "127.0.0.1");
     }
+    {
+        uint8_t addr[6];
+        if (!m17_encode_call(c.callsign, addr) || c.callsign[0] == '#' || c.callsign[0] == '@' ||
+            (c.dest[0] && !m17_encode_call(c.dest, addr))) {
+            fprintf(stderr, "callsign or destination is not a valid M17 address (A-Z 0-9 - / . space, 9 at most;\n"
+                            "destination also @ALL or # + 8)\n");
+            return 2;
+        }
+    }
     if (!me_start(&c, log_line)) {
         fprintf(stderr, "cannot start\n");
         return 1;

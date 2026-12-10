@@ -979,6 +979,17 @@ static void do_connect(void)
         MessageBoxW(s_wnd, L"リフレクター（ホスト）とコールサインを入れてください。", L"m17_pc", MB_ICONINFORMATION);
         return;
     }
+    {
+        uint8_t addr[6];
+        if (!m17_encode_call(c.callsign, addr) || c.callsign[0] == '#' || c.callsign[0] == '@' ||
+            (c.dest[0] && !m17_encode_call(c.dest, addr))) {
+            MessageBoxW(s_wnd,
+                        L"コールサインか宛先が M17 で使えない形です。\n"
+                        L"使える文字は A-Z、0-9、- / . と空白で 9 文字まで（宛先は @ALL、# + 8 文字も可）です。",
+                        L"m17_pc", MB_ICONINFORMATION);
+            return;
+        }
+    }
     save_settings();
     if (!me_start(&c, engine_log)) {
         append_log("[E] cannot start (codec or audio)");
