@@ -9,7 +9,7 @@ FM 無線機と PC で使う、**M17**（オープンな規格のデジタル音
 ## Download / ダウンロード
 
 Windows 64-bit package (with Japanese manual PDF): [release/m17_pc/](release/m17_pc/README.md)
-— [m17_pc_win64_20261205.zip](https://github.com/okatu3/ESP-M17/raw/main/release/m17_pc/m17_pc_win64_20261205.zip) ・ [m17_pc_manual_ja.pdf](https://github.com/okatu3/ESP-M17/raw/main/release/m17_pc/m17_pc_manual_ja.pdf)
+— [m17_pc_win64_20261212.zip](https://github.com/okatu3/ESP-M17/raw/main/release/m17_pc/m17_pc_win64_20261212.zip) ・ [m17_pc_manual_ja.pdf](https://github.com/okatu3/ESP-M17/raw/main/release/m17_pc/m17_pc_manual_ja.pdf)
 
 ## Parts / 部品
 
