@@ -180,7 +180,7 @@ build_m17_pc\m17_cli.exe radio N0CALL --rin 1 --rout 2 --ic705 --wav 録音フ�
 **2 台を 1 台の PC で使うときの注意（2026-11-19）**：画面どうしの交信で、片方向だけ通話が細切れになった（EVM 0.3〜0.6）。
 原因は、受けた声の再生先が Windows の既定のスピーカーで、それがもう 1 台の IC-705 の USB オーディオだったこと。
 受けた声が相手の送信音に混ざっていた。再生先を PC のスピーカーにすると直る（WAV で送って欠落 0、マイクで送っても 300 フレーム中欠落 1）。
-* 受けた声の再生先は `m17_pc.ini` の `[m17_pc]` の `spk=N`（番号は `m17_cli -l` の speakers、-1 = Windows の既定）。画面にはまだない。
+* 受けた声の再生先は、画面の「スピーカー」で選ぶ（2026-12-12 から。`m17_pc.ini` の `[m17_pc]` の `spk`）。音の機器（マイク・スピーカー・無線機から・無線機へ）は名前で覚える（`mic_name`・`spk_name`・`in_name`・`out_name`）ので、USB の抜き差しで番号がずれても変わらない。
 * 無線機（USB オーディオ）のモードで、再生先が「USB Audio CODEC」だと、ログに `[W] the received voice plays on ...` と出る。
 * 自局の送信のあとに、出力の途切れ（`[W] the radio output ran dry`）と送信イコライザーの振り切れ（`[W] the transmit equalizer clipped`）もログに出る。
 * `m17_cli` の `--tx-mic S`：マイク（`--mic N`）から S 秒送信する（試験用）。

@@ -21,6 +21,7 @@
 #include <string.h>
 #include <wchar.h>
 
+#include "audio_win.h"
 #include "license_check.h"
 #include "m17_engine.h"
 #include "m17_parrot.h"
@@ -28,7 +29,7 @@
 #include "radio_win.h"
 
 enum {
-    ID_FILTER = 100, ID_REFL, ID_HOST, ID_PORT, ID_MODULE, ID_CALL, ID_DEST, ID_MIC, ID_SAVE, ID_CONNECT, ID_PTT,
+    ID_FILTER = 100, ID_REFL, ID_HOST, ID_PORT, ID_MODULE, ID_CALL, ID_DEST, ID_MIC, ID_SPK, ID_SAVE, ID_CONNECT, ID_PTT,
     ID_STATUS, ID_RXINFO, ID_HEARD, ID_LOG, ID_PARROT, ID_ADD, ID_DEL, ID_MODE, ID_RADIOSET, ID_HINT,
     ID_TIMER = 1, WM_LOGLINE = WM_APP + 1
 };
@@ -821,6 +822,89 @@ static bool radio_mode(void)                       /* the sound card is used (ra
     return mode_sel() >= 1;
 }
 
+/* ---- sound devices are kept by name: Windows numbers them anew when a USB device is plugged in or out.
+ * The number is kept too, for settings written before 2026-12-12. */
+typedef enum { DEV_MIC, DEV_SPK, DEV_RADIO_IN, DEV_RADIO_OUT } dev_kind_t;
+#define DEV_MISSING (-3)
+
+static bool dev_name(dev_kind_t k, int i, wchar_t *out, int n)
+{
+    char a[128];
+    bool ok = k == DEV_MIC ? i < mic_device_count() && mic_device_name(i, a, sizeof(a))
+            : k == DEV_SPK ? audio_device_name(i, a, sizeof(a))
+            : k == DEV_RADIO_IN ? i < radio_in_count() && radio_in_name(i, a, sizeof(a))
+                                : i < radio_out_count() && radio_out_name(i, a, sizeof(a));
+    return ok && MultiByteToWideChar(CP_ACP, 0, a, -1, out, n) > 0;
+}
+
+/* "Speakers (3- USB Audio CODEC" -> without the "3- ", which Windows changes with the USB socket */
+static void dev_plain(const wchar_t *in, wchar_t *out)
+{
+    const wchar_t *p = wcschr(in, L'('), *q = p ? p + 1 : NULL;
+    while (q && *q >= L'0' && *q <= L'9') {
+        ++q;
+    }
+    if (q && q > p + 1 && q[0] == L'-' && q[1] == L' ') {
+        swprintf(out, 128, L"%.*ls%ls", (int)(p + 1 - in), in, q + 2);
+    } else {
+        swprintf(out, 128, L"%ls", in);
+    }
+}
+
+static int dev_find(dev_kind_t k, const wchar_t *name)
+{
+    wchar_t w[128], a[128], b[128];
+    for (int i = 0; dev_name(k, i, w, 128); ++i) {
+        if (!wcscmp(w, name)) {
+            return i;
+        }
+    }
+    dev_plain(name, a);
+    for (int i = 0; dev_name(k, i, w, 128); ++i) {
+        dev_plain(w, b);
+        size_t la = wcslen(a), lb = wcslen(b), m = la < lb ? la : lb;    /* names are cut at 31 characters */
+        if (m >= 12 && !wcsncmp(a, b, m)) {
+            return i;
+        }
+    }
+    return DEV_MISSING;
+}
+
+static int dev_get(const wchar_t *sec, const wchar_t *key, dev_kind_t k)
+{
+    wchar_t nk[24], name[128];
+    swprintf(nk, 24, L"%ls_name", key);
+    GetPrivateProfileStringW(sec, nk, L"", name, 128, s_ini);
+    return name[0] ? dev_find(k, name) : (int)GetPrivateProfileIntW(sec, key, -1, s_ini);
+}
+
+static void dev_put(const wchar_t *sec, const wchar_t *key, dev_kind_t k, int dev)
+{
+    wchar_t nk[24], name[128], v[16];
+    swprintf(nk, 24, L"%ls_name", key);
+    if (dev < 0 || !dev_name(k, dev, name, 128)) {
+        name[0] = 0;
+    }
+    swprintf(v, 16, L"%d", dev);
+    WritePrivateProfileStringW(sec, key, v, s_ini);
+    WritePrivateProfileStringW(sec, nk, name[0] ? name : NULL, s_ini);
+}
+
+/* the microphone or the speaker of the main window: 0 = Windows' default, then the devices */
+static void dev_list(int id, dev_kind_t k, int cur)
+{
+    HWND cb = ctl(id);
+    wchar_t w[128];
+    SendMessageW(cb, CB_RESETCONTENT, 0, 0);
+    SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)L"Windows の既定");
+    int n = 0;
+    while (dev_name(k, n, w, 128)) {
+        SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)w);
+        ++n;
+    }
+    SendMessageW(cb, CB_SETCURSEL, (WPARAM)(cur >= 0 && cur < n ? cur + 1 : 0), 0);
+}
+
 static void load_settings(void)
 {
     ini_get(L"host", L"", ID_HOST);
@@ -829,8 +913,8 @@ static void load_settings(void)
     ini_get(L"dest", L"@ALL", ID_DEST);
     int mod = GetPrivateProfileIntW(L"m17_pc", L"module", 0, s_ini);
     SendMessageW(ctl(ID_MODULE), CB_SETCURSEL, (WPARAM)(mod >= 0 && mod < 26 ? mod : 0), 0);
-    int mic = GetPrivateProfileIntW(L"m17_pc", L"mic", -1, s_ini);
-    SendMessageW(ctl(ID_MIC), CB_SETCURSEL, (WPARAM)(mic + 1), 0);
+    dev_list(ID_MIC, DEV_MIC, dev_get(L"m17_pc", L"mic", DEV_MIC));
+    dev_list(ID_SPK, DEV_SPK, dev_get(L"m17_pc", L"spk", DEV_SPK));
     tg_set(ctl(ID_SAVE), GetPrivateProfileIntW(L"m17_pc", L"save_rx", 0, s_ini) != 0);
     int md = GetPrivateProfileIntW(L"m17_pc", L"mode", 0, s_ini);
     SendMessageW(ctl(ID_MODE), CB_SETCURSEL, (WPARAM)(md >= 0 && md <= 2 ? md : 0), 0);
@@ -845,8 +929,8 @@ static void save_settings(void)
     wchar_t v[16];
     swprintf(v, 16, L"%d", (int)SendMessageW(ctl(ID_MODULE), CB_GETCURSEL, 0, 0));
     WritePrivateProfileStringW(L"m17_pc", L"module", v, s_ini);
-    swprintf(v, 16, L"%d", (int)SendMessageW(ctl(ID_MIC), CB_GETCURSEL, 0, 0) - 1);
-    WritePrivateProfileStringW(L"m17_pc", L"mic", v, s_ini);
+    dev_put(L"m17_pc", L"mic", DEV_MIC, (int)SendMessageW(ctl(ID_MIC), CB_GETCURSEL, 0, 0) - 1);
+    dev_put(L"m17_pc", L"spk", DEV_SPK, (int)SendMessageW(ctl(ID_SPK), CB_GETCURSEL, 0, 0) - 1);
     WritePrivateProfileStringW(L"m17_pc", L"save_rx",
                                tg_get(ctl(ID_SAVE)) ? L"1" : L"0", s_ini);
     wchar_t ms[4];
@@ -1116,8 +1200,8 @@ static void eq_path(const wchar_t *in, char *out, size_t size)   /* relative -> 
 static void radio_cfg_from_ini(radio_cfg_t *c)
 {
     radio_default_cfg(c);
-    c->in_device = rini(L"in", RADIO_DEV_DEFAULT);
-    c->out_device = rini(L"out", RADIO_DEV_DEFAULT);
+    c->in_device = dev_get(L"radio", L"in", DEV_RADIO_IN);
+    c->out_device = dev_get(L"radio", L"out", DEV_RADIO_OUT);
     c->ptt = (radio_ptt_t)rini(L"ptt", RP_NONE);
     if (c->ptt > RP_CIV) {
         c->ptt = RP_NONE;
@@ -1417,8 +1501,8 @@ static void radio_settings(void)
     button(IDCANCEL, L"やめる", K_BUTTON, 904, 508, 80, 36);
 
     if (dlg_run(in)) {
-        wput_int(L"in", rd_device(in));
-        wput_int(L"out", rd_device(out));
+        dev_put(L"radio", L"in", DEV_RADIO_IN, rd_device(in));
+        dev_put(L"radio", L"out", DEV_RADIO_OUT, rd_device(out));
         wput_int(L"ptt", (int)SendMessageW(ptt, CB_GETCURSEL, 0, 0));
         wchar_t pl[200];
         GetWindowTextW(port, pl, 200);
@@ -1566,7 +1650,7 @@ static void delete_reflector(void)
 /* ---------------------------------------------------------------- connect / PTT */
 static void set_enabled_fields(bool on)
 {
-    static const int ids[] = { ID_REFL, ID_HOST, ID_PORT, ID_MODULE, ID_CALL, ID_DEST, ID_MIC, ID_SAVE, ID_DEL,
+    static const int ids[] = { ID_REFL, ID_HOST, ID_PORT, ID_MODULE, ID_CALL, ID_DEST, ID_MIC, ID_SPK, ID_SAVE, ID_DEL,
                                ID_MODE, ID_RADIOSET };
     for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i) {
         EnableWindow(ctl(ids[i]), on);
@@ -1595,7 +1679,7 @@ static void do_connect(void)
     get_a(ID_DEST, c.dest, sizeof(c.dest));
     CharUpperA(c.dest);
     c.mic_device = (int)SendMessageW(ctl(ID_MIC), CB_GETCURSEL, 0, 0) - 1;
-    c.spk_device = (int)GetPrivateProfileIntW(L"m17_pc", L"spk", -1, s_ini);   /* speaker: only in the ini */
+    c.spk_device = (int)SendMessageW(ctl(ID_SPK), CB_GETCURSEL, 0, 0) - 1;
     c.tx_gain_db = (float)GetPrivateProfileIntW(L"m17_pc", L"tx_gain_db", 0, s_ini);   /* gains: only in the ini */
     c.rx_gain_db = (float)GetPrivateProfileIntW(L"m17_pc", L"rx_gain_db", 0, s_ini);
     if (tg_get(ctl(ID_SAVE))) {
@@ -1620,6 +1704,16 @@ static void do_connect(void)
         }
         if (!c.gateway) {
             snprintf(c.host, sizeof(c.host), "radio");
+        }
+        if (c.rc.in_device == DEV_MISSING || c.rc.out_device == DEV_MISSING) {
+            wchar_t name[128], msg[400];
+            bool in = c.rc.in_device == DEV_MISSING;
+            GetPrivateProfileStringW(L"radio", in ? L"in_name" : L"out_name", L"", name, 128, s_ini);
+            swprintf(msg, 400, L"「無線機の設定」の「%ls」に選んだ機器が見つかりません。\n\n%ls\n\n"
+                               L"つなぎ直すか、「無線機の設定」で選び直してください。",
+                     in ? L"無線機から" : L"無線機へ", name);
+            MessageBoxW(s_wnd, msg, L"m17_pc", MB_ICONINFORMATION);
+            return;
         }
         if (c.gateway && (c.gw_net_to_rf || c.gw_replies) && c.rc.in_device != RADIO_DEV_LOOP &&
             c.rc.out_device != RADIO_DEV_LOOP) {
@@ -2138,15 +2232,10 @@ static void create_main(void)
     label(L"マイク", 387, y, 74);
     HWND mc = combo(ID_MIC, 463, y, 178, CBS_DROPDOWNLIST);
     SendMessageW(mc, CB_SETDROPPEDWIDTH, S(320), 0);
-    SendMessageW(mc, CB_ADDSTRING, 0, (LPARAM)L"Windows の既定");
-    for (int i = 0; i < mic_device_count(); ++i) {
-        char name[128];
-        wchar_t w[128];
-        if (mic_device_name(i, name, sizeof(name))) {
-            MultiByteToWideChar(CP_ACP, 0, name, -1, w, 128);
-            SendMessageW(mc, CB_ADDSTRING, 0, (LPARAM)w);
-        }
-    }
+    y += 36;
+    label(L"スピーカー", 387, y, 74);              /* where the received voice plays */
+    HWND sp = combo(ID_SPK, 463, y, 178, CBS_DROPDOWNLIST);
+    SendMessageW(sp, CB_SETDROPPEDWIDTH, S(320), 0);
     static const int MONO[] = { ID_HOST, ID_PORT, ID_CALL, ID_DEST };
     for (size_t i = 0; i < sizeof(MONO) / sizeof(MONO[0]); ++i) {
         SendMessageW(ctl(MONO[i]), WM_SETFONT, (WPARAM)s_mono, TRUE);
