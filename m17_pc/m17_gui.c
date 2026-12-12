@@ -13,6 +13,8 @@
 #define _UNICODE
 #include <windows.h>
 #include <commctrl.h>
+#include <setupapi.h>
+#include <devpropdef.h>
 #include <shellapi.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1194,6 +1196,97 @@ static HWND rd_field(int id, const wchar_t *text, int x, int y, int w, int maxle
     return e;
 }
 
+/* ---- the COM ports for the PTT: a list "COM19  IC-705（CI-V）"; what is saved is the first word */
+static const GUID PORTS_CLASS = { 0x4d36e978, 0xe325, 0x11ce, { 0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18 } };
+/* DEVPKEY_Device_BusReportedDeviceDesc: the name the USB device itself gives */
+static const DEVPROPKEY BUS_DESC = { { 0x540b947e, 0x8b40, 0x45bc, { 0xa8, 0xa2, 0x6a, 0x0b, 0x89, 0x4c, 0xbd, 0xa2 } }, 4 };
+
+static bool port_listed(HWND cb, const wchar_t *port)
+{
+    int n = (int)SendMessageW(cb, CB_GETCOUNT, 0, 0);
+    size_t len = wcslen(port);
+    for (int i = 0; i < n; ++i) {
+        wchar_t w[200];
+        if (SendMessageW(cb, CB_GETLBTEXTLEN, (WPARAM)i, 0) < 200
+            && SendMessageW(cb, CB_GETLBTEXT, (WPARAM)i, (LPARAM)w) >= (LRESULT)len && !_wcsnicmp(w, port, len)
+            && (!w[len] || w[len] == L' ')) {
+            SendMessageW(cb, CB_SETCURSEL, (WPARAM)i, 0);
+            return true;
+        }
+    }
+    return false;
+}
+
+static void port_name(HDEVINFO set, SP_DEVINFO_DATA *dev, wchar_t *out, int n)
+{
+    wchar_t id[200] = L"", bus[80] = L"", fn[120] = L"";
+    DEVPROPTYPE type;
+    SetupDiGetDeviceInstanceIdW(set, dev, id, 200, NULL);
+    if (!SetupDiGetDevicePropertyW(set, dev, &BUS_DESC, &type, (BYTE *)bus, sizeof(bus) - sizeof(wchar_t), NULL, 0)) {
+        bus[0] = 0;
+    }
+    if (!SetupDiGetDeviceRegistryPropertyW(set, dev, SPDRP_FRIENDLYNAME, NULL, (BYTE *)fn, sizeof(fn) - sizeof(wchar_t),
+                                           NULL)) {
+        fn[0] = 0;
+    }
+    wchar_t *p = wcsstr(fn, L" (COM");             /* the port is already in front */
+    if (p) {
+        *p = 0;
+    }
+    /* the IC-705 has two ports with the same name: the first answers CI-V, the second sends GPS (seen 2026-12-12) */
+    if (wcsstr(id, L"VID_0C26&PID_0036")) {
+        swprintf(out, n, L"IC-705%ls", wcsstr(id, L"&MI_00") ? L"（CI-V）" : L"（GPS など。CI-V ではない）");
+    } else {
+        swprintf(out, n, L"%ls", wcsncmp(id, L"USB\\", 4) || !bus[0] ? fn : bus);
+    }
+}
+
+static void rd_ports(HWND cb, const wchar_t *cur)
+{
+    SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)L"");
+    HDEVINFO set = SetupDiGetClassDevsW(&PORTS_CLASS, NULL, NULL, DIGCF_PRESENT);
+    if (set != INVALID_HANDLE_VALUE) {
+        SP_DEVINFO_DATA dev = { .cbSize = sizeof(dev) };
+        for (DWORD i = 0; SetupDiEnumDeviceInfo(set, i, &dev); ++i) {
+            wchar_t port[32] = L"", name[120], line[160];
+            DWORD size = sizeof(port) - sizeof(wchar_t);
+            HKEY k = SetupDiOpenDevRegKey(set, &dev, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_READ);
+            if (k != INVALID_HANDLE_VALUE) {
+                RegQueryValueExW(k, L"PortName", NULL, NULL, (BYTE *)port, &size);
+                RegCloseKey(k);
+            }
+            if (!wcsncmp(port, L"COM", 3)) {
+                port_name(set, &dev, name, 120);
+                swprintf(line, 160, L"%ls  %ls", port, name);
+                SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)line);
+            }
+        }
+        SetupDiDestroyDeviceInfoList(set);
+    }
+    HKEY k;                                        /* virtual ports that are not in the "Ports" class */
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DEVICEMAP\\SERIALCOMM", 0, KEY_READ, &k) == ERROR_SUCCESS) {
+        for (DWORD i = 0;; ++i) {
+            wchar_t name[256], port[32] = L"";
+            DWORD nn = 256, size = sizeof(port) - sizeof(wchar_t);
+            LONG r = RegEnumValueW(k, i, name, &nn, NULL, NULL, (BYTE *)port, &size);
+            if (r == ERROR_NO_MORE_ITEMS) {
+                break;
+            }
+            if (r == ERROR_SUCCESS && !wcsncmp(port, L"COM", 3) && !port_listed(cb, port)) {
+                SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)port);
+            }
+        }
+        RegCloseKey(k);
+    }
+    SendMessageW(cb, CB_SETCURSEL, 0, 0);
+    if (cur[0] && !port_listed(cb, cur)) {         /* unplugged now: keep the setting */
+        wchar_t line[80];
+        swprintf(line, 80, L"%ls  （今は見つかりません）", cur);
+        SendMessageW(cb, CB_SETCURSEL, (WPARAM)SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)line), 0);
+    }
+    SendMessageW(cb, CB_SETDROPPEDWIDTH, (WPARAM)S(330), 0);
+}
+
 /* An equalizer: a drop-down of the files in eq\ (one per radio, e.g. 705STANDARD.txt; more are added by putting
  * files there), and any other path can be typed. Empty = no equalizer. */
 static HWND eq_box(int id, const wchar_t *cur, int x, int y)
@@ -1257,7 +1350,8 @@ static void radio_settings(void)
     SendMessageW(ptt, CB_SETCURSEL, (WPARAM)c.ptt, 0);
     label(L"ポート", 306, y, 50);
     swprintf(t, 32, L"%hs", c.ptt_port);
-    HWND port = rd_field(RD_PORT, t, 358, y, 118, 15, true);
+    HWND port = combo(RD_PORT, 358, y, 118, CBS_DROPDOWNLIST);
+    rd_ports(port, t);
     y += 40;
     label(L"CI-V アドレス", 28, y, 90);
     swprintf(t, 32, L"%02X", c.civ_addr);
@@ -1326,7 +1420,11 @@ static void radio_settings(void)
         wput_int(L"in", rd_device(in));
         wput_int(L"out", rd_device(out));
         wput_int(L"ptt", (int)SendMessageW(ptt, CB_GETCURSEL, 0, 0));
-        GetWindowTextW(port, t, 32);
+        wchar_t pl[200];
+        GetWindowTextW(port, pl, 200);
+        pl[wcscspn(pl, L" ")] = 0;                 /* "COM19  IC-705（CI-V）" -> "COM19" */
+        pl[31] = 0;
+        wcscpy(t, pl);
         WritePrivateProfileStringW(L"radio", L"port", t, s_ini);
         GetWindowTextW(addr, t, 32);
         WritePrivateProfileStringW(L"radio", L"civ_addr", t, s_ini);
@@ -1544,7 +1642,7 @@ static void do_connect(void)
             }
         }
         if (c.rc.ptt != RP_NONE && !c.rc.ptt_port[0]) {
-            MessageBoxW(s_wnd, L"「無線機の設定」で PTT のポート（COM5 など）を入れてください。", L"m17_pc",
+            MessageBoxW(s_wnd, L"「無線機の設定」で PTT のポートを一覧から選んでください。", L"m17_pc",
                         MB_ICONINFORMATION);
             return;
         }
