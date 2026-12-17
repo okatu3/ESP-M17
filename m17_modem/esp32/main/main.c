@@ -451,6 +451,7 @@ static struct {
     double cost;
     float evm_max;
     int64_t t0;
+    m17_lich_asm_t lich;                     /* joined late: the LSF from the LICH chunks */
 } R;
 
 static void build_lsf(void)
@@ -689,6 +690,18 @@ static void rx_frame(const frame_msg_t *m)
         R.type = M17_TYPE_V3200;
         printf("RX  (late join, FN %u)\n", s.fn);
     }
+    if (!R.lsf_ok && m17_lich_push(&R.lich, &s)) {   /* joined late: six LICH chunks give the LSF */
+        const uint8_t *l = R.lich.lsf;
+        R.lsf_ok = true;
+        m17_decode_call(l, R.dst);
+        m17_decode_call(l + 6, R.src);
+        R.type = (uint16_t)(l[12] << 8 | l[13]);
+        R.voice1600 = ((R.type >> 1) & 3) == 3;
+        if (!R.self) {
+            note_station(R.src, R.dst);
+        }
+        printf("RX  %s -> %s  type %04X (%s)  (from the LICH)\n", R.src, R.dst, R.type, m17_type_name(R.type));
+    }
     R.frames++;
     R.cost += s.viterbi_cost;
     R.golay_err += (uint32_t)(s.golay_errors > 0 ? s.golay_errors : 0);
@@ -713,7 +726,7 @@ static void rx_frame(const frame_msg_t *m)
     static int16_t last[320];
     int16_t pcm[320];
     const float vb = (float)s.viterbi_cost / 65535.0f;
-    const bool bad = s_mute_vit > 0 && (vb > (float)s_mute_vit || in->evm > s_mute_evm);
+    const bool bad = !m17_rf_stream_ok(&s) || (s_mute_vit > 0 && (vb > (float)s_mute_vit || in->evm > s_mute_evm));
     if (s_qlog) {
         printf("q fn %u viterbi %.1f evm %.3f%s\n", (unsigned)s.fn, vb, in->evm, bad ? " MUTED" : "");
     }
@@ -734,7 +747,7 @@ static void rx_frame(const frame_msg_t *m)
         R.bad_run = 0;
     }
     ring_put(&s_spk8, pcm, 320);
-    if (s.last) {
+    if (s.last && m17_rf_stream_ok(&s)) {         /* the end bit of an undecodable frame means nothing */
         rx_end("");
     }
 }
@@ -891,6 +904,11 @@ void app_set_mode(ui_mode_t m)
 
 void app_set_dst(const char *dst, bool once)
 {
+    uint8_t addr[6];
+    if (!m17_encode_call(dst, addr)) {
+        printf("destination \"%s\" not set: not a valid M17 address (A-Z 0-9 - / . space, 9 at most; @ALL; #NAME)\n", dst);
+        return;
+    }
     if (once) {
         if (!s_dst_once) {
             snprintf(s_dst_prev, sizeof(s_dst_prev), "%s", s_dst);
@@ -920,6 +938,11 @@ void app_send_command(const char *dst)
 
 void app_set_call(const char *call)
 {
+    uint8_t addr[6];
+    if (!m17_encode_call(call, addr) || call[0] == '#' || call[0] == '@') {
+        printf("callsign \"%s\" not set: not a valid M17 callsign (A-Z 0-9 - / . space, 9 at most)\n", call);
+        return;
+    }
     snprintf(s_call, sizeof(s_call), "%s", call);
     settings_save();
     printf("callsign %s (saved)\n", s_call);
@@ -1084,9 +1107,7 @@ static void console_task(void *arg)
                 c[i] = (char)(ch >= 'a' && ch <= 'z' ? ch - 32 : ch);
             }
             if (c[0]) {
-                strcpy(s_call, c);
-                settings_save();
-                printf("callsign %s (saved)\n", s_call);
+                app_set_call(c);
             }
         } else if (!strncmp(line, "lvl ", 4)) {
             app_set_tx_level((float)atof(line + 4));

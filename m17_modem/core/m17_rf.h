@@ -49,6 +49,24 @@ typedef struct {
 
 void m17_rf_decode_stream(const uint16_t soft[M17_PAYLOAD_BITS], m17_stream_rx_t *out);
 
+/* Can the frame be taken as received? The FN, end-of-stream bit and payload have no check of their own, so this asks
+ * the convolutional decoder: 24 punctured bits cost 12 units on a clean frame, receiver noise near the limit of a
+ * usable signal 25..30, a frame read at the wrong timing over 50. A frame that fails is to be treated as lost: its FN,
+ * end-of-stream bit and payload are not to be passed on as received (spec 2.2.0: a receiver may play a substitute). */
+#define M17_STREAM_MAX_COST (40u * 65535u)
+bool m17_rf_stream_ok(const m17_stream_rx_t *r);
+
+/* Late entry: the LSF rebuilt from the LICH chunks of stream frames (six frames, LICH_CNT 0..5). */
+typedef struct {
+    uint8_t lsf[M17_LSF_BYTES];
+    uint8_t mask;                /* bit n: chunk n is in */
+} m17_lich_asm_t;
+
+void m17_lich_reset(m17_lich_asm_t *a);
+/* Feed each decoded stream frame. True once all six chunks are in and the CRC of the 30 bytes holds: the LSF is in
+ * a->lsf. A wrong CRC drops the older chunks and keeps collecting. */
+bool m17_lich_push(m17_lich_asm_t *a, const m17_stream_rx_t *r);
+
 /* ---- building blocks (exposed for the tests) */
 uint32_t m17_golay24_encode(uint16_t data12);
 int m17_golay24_decode(uint32_t cw, uint16_t *data12);    /* corrected bits (0..3) or -1 */

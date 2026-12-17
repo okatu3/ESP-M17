@@ -22,7 +22,7 @@
 #define M17_CALL_LEN      10               /* 9 characters + NUL */
 
 uint16_t m17_crc(const uint8_t *p, size_t n);
-void m17_encode_call(const char *call, uint8_t out[6]);            /* "@ALL" -> broadcast; bad chars -> space */
+bool m17_encode_call(const char *call, uint8_t out[6]);            /* "@ALL" -> broadcast; false: not a valid callsign */
 void m17_decode_call(const uint8_t in[6], char out[M17_CALL_LEN]); /* trailing spaces removed */
 
 size_t m17_conn(const char *call, char module, uint8_t *out);      /* returns the length to send */

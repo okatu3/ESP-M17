@@ -3,7 +3,8 @@
  * Modulator: symbols -> impulses -> root-raised-cosine (alpha 0.5, 81 taps) -> int16.
  * Demodulator: int16 -> matched RRC filter -> sync burst search (normalized correlation, any polarity and gain,
  * DC removed per burst) -> 184 payload symbols sampled at the sync timing -> soft bits -> callback per frame.
- * After a frame it looks for the next sync burst 192 symbols later (+-4 samples), so the timing follows the sender. */
+ * After a frame it looks for the next sync burst 192 symbols later (+-4 samples), so the timing follows the sender;
+ * the clock difference to the sender (drift per frame) is learned and the symbols of a frame are read along it. */
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -50,6 +51,8 @@ typedef struct {
     uint64_t best_at, sync_at;
     uint64_t holdoff;        /* no search before this sample (rest of an EoT) */
     double sync_pos;         /* sync_at plus the sub-sample fraction */
+    double pred_pos;         /* where the tracked burst was expected (sync_pos + one frame + drift) */
+    float drift;             /* clock difference to the sender, samples per frame (learned while tracking) */
     float thr_search, thr_track;
     float min_gain;          /* filtered signal per symbol unit needed to accept a burst (default 100) */
     bool from_search;        /* the burst being collected was found by searching (must decode) */
