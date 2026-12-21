@@ -48,7 +48,6 @@
 #include <string.h>
 
 #include "audio_win.h"
-#include "license_check.h"
 #include "m17_engine.h"
 #include "m17_parrot.h"
 #include "mic_win.h"
@@ -99,17 +98,6 @@ int main(int argc, char **argv)
     me_cfg_t c;
     me_default_cfg(&c);
     double run_s = 0, tx_at = 3, tx_mic_s = 0;
-    if (argc > 2 && strcmp(argv[1], "--check") == 0) {   /* prints the licence search address (sends nothing) */
-        char base[16], url[400];
-        license_base_call(argv[2], base);
-        if (!license_is_japanese(base)) {
-            fprintf(stderr, "%s: not a Japanese amateur callsign, no check\n", base);
-            return 2;
-        }
-        license_search_url(base, url, sizeof(url));
-        printf("%s\n", url);
-        return 0;
-    }
     if (argc > 1 && strcmp(argv[1], "-l") == 0) {
         fprintf(stderr, "microphones:\n");
         mic_list_devices();

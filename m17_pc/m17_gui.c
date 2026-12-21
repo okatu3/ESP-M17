@@ -22,7 +22,6 @@
 #include <wchar.h>
 
 #include "audio_win.h"
-#include "license_check.h"
 #include "m17_engine.h"
 #include "m17_parrot.h"
 #include "mic_win.h"
@@ -1019,49 +1018,6 @@ static void append_logw(const wchar_t *text)
     SendMessageW(e, EM_REPLACESEL, FALSE, (LPARAM)w);
 }
 
-/* ---------------------------------------------------------------- licence check (once per callsign per run)
- * Opens the public search of 総務省 電波利用ポータル for the callsign in the user's own browser; the user sees
- * whether the station is listed. m17_pc keeps working either way. Off with license_check=0 in m17_pc.ini. */
-static char s_checked[16][16];
-static int s_checked_n;
-
-static void license_check_open(const char *call)
-{
-    if (!GetPrivateProfileIntW(L"m17_pc", L"license_check", 1, s_ini)) {
-        return;
-    }
-    char base[16];
-    license_base_call(call, base);
-    for (int i = 0; i < s_checked_n; ++i) {
-        if (!strcmp(s_checked[i], base)) {
-            return;                                  /* already shown during this run */
-        }
-    }
-    if (s_checked_n < 16) {
-        snprintf(s_checked[s_checked_n++], 16, "%s", base);
-    }
-    wchar_t w[600];
-    if (!license_is_japanese(base)) {
-        swprintf(w, 600, L"免許の照合: %hs は日本のアマチュア局の形式ではないので照合しません", base);
-        append_logw(w);
-        return;
-    }
-    char url[400];
-    license_search_url(base, url, sizeof(url));
-    if ((INT_PTR)ShellExecuteA(s_wnd, "open", url, NULL, NULL, SW_SHOWNORMAL) <= 32) {
-        append_logw(L"免許の照合: ブラウザを開けませんでした。このまま使えます");
-        return;
-    }
-    swprintf(w, 600, L"免許の照合: 総務省 電波利用ポータルの無線局等情報検索で %hs をブラウザに表示しました", base);
-    append_logw(w);
-    swprintf(w, 600,
-             L"総務省 電波利用ポータルの「無線局等情報検索」で、%hs の検索結果をブラウザに表示しました。\n\n"
-             L"一覧に「（%hs）」がない場合、無線局の免許を受けずに送信すると、電波法により罰せられる可能性があります。\n\n"
-             L"このまま使い続けることはできます。",
-             base, base);
-    MessageBoxW(s_wnd, w, L"m17_pc  免許の照合", MB_OK | MB_ICONINFORMATION);
-}
-
 static void engine_log(const char *line)          /* engine thread -> window thread */
 {
     char *copy = _strdup(line);
@@ -1758,7 +1714,6 @@ static void do_connect(void)
     s_connected = true;
     SetWindowTextW(ctl(ID_CONNECT), L"切断");
     set_enabled_fields(false);
-    license_check_open(c.callsign);
 }
 
 static unsigned parrot_port(void)
