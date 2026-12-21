@@ -50,6 +50,9 @@ typedef struct {
         float at;                  /* seconds after the start */
     } test_rf[6];
     int test_rf_n;
+    /* received Codec 2 3200 voice through the FARGAN neural decoder (Codec2-mod-neural) instead of the classic
+     * synthesis (default on; only when built with it, see me_neural_available). 1600 voice stays classic */
+    bool neural;
 } me_cfg_t;
 
 typedef enum { ML_OFF, ML_CONNECTING, ML_UP, ML_REFUSED } me_link_t;
@@ -84,3 +87,5 @@ void me_stop(void);                                 /* ends a transmission, unli
 bool me_running(void);
 void me_set_ptt(bool on);
 void me_get_status(me_status_t *s);
+bool me_neural_available(void);                     /* m17_pc was built with Codec2-mod-neural */
+void me_set_neural(bool on);                        /* switch while running; takes effect at the next packet */

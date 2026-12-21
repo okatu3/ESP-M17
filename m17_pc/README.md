@@ -18,7 +18,6 @@
 | `m17.c` | M17 のパケット：コールサインの base-40 符号、CRC-16（多項式 0x5935）、CONN・PONG・DISC、54 バイトのストリームパケット |
 | `m17_engine.c` | 局の中心：接続（CONN → ACKN、PING に PONG で答える）、受信の復号と再生、PTT 中の送信 |
 | `m17_gui.c` | 画面（dstar_pc と同じ暗い配色：上に黒い表示パネル、緑の表示、黄色の PTT、レベル計と受信履歴は右。「無線機の設定」も同じ見た目） |
-| `license_check.c` | 免許の照合：総務省 電波利用ポータルの「無線局等情報検索」（アマチュア局、呼出符号）の検索結果のアドレスを作る |
 | `audio_win.c`・`mic_win.c`・`wav.c` | スピーカー（揺らぎを吸収する適応再生）、マイク、WAV の保存 |
 | `m17_parrot.c` | アプリに内蔵の試験用リフレクター（127.0.0.1 だけ。自分の送信を 1 秒後に送り返す。同じモジュールの他の局へは中継） |
 | `icon.html`・`make_icon.ps1`・`m17_pc.ico` | アイコン（独自の図柄：濃紺の地に緑の波形と「M17」） |
@@ -42,10 +41,29 @@
 cmake -S %USERPROFILE%\tools\codec2 -B %USERPROFILE%\tools\codec2\build_w64 -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DUNITTEST=OFF -DBUILD_SHARED_LIBS=OFF
 cmake --build %USERPROFILE%\tools\codec2\build_w64
 ```
+ニューラル受信音声（任意）を入れるときは、`%USERPROFILE%\tools\` に次の 2 つを並べて置く（ビルドは m17_pc の CMake がする）：
+```
+git clone https://github.com/M17-Project/Codec2-mod.git        %USERPROFILE%\tools\Codec2-mod
+git clone https://github.com/M17-Project/Codec2-mod-neural.git %USERPROFILE%\tools\Codec2-mod-neural
+```
+無ければ、ニューラルなしでいつもどおりビルドされる（画面のスイッチは押せない表示になる）。
 そのあと：
 ```
 m17_pc\build.bat
 ```
+
+## ニューラル受信音声（FARGAN）
+受けた Codec 2 3200 の声を、M17 Project の [Codec2-mod-neural](https://github.com/M17-Project/Codec2-mod-neural)
+（Opus の FARGAN ニューラルボコーダー）で作り直して再生する。送る側は何も変わらず、ビットストリームも同じ。
+* 画面右下のスイッチ **「ニューラル音声で受信（FARGAN）」** でオン／オフ（初期値オン、`m17_pc.ini` の `neural_rx`）。
+  **通話中でも切り替えられ**、次のパケットから変わる。ログに「受信音声: …」と出て、通話の終わりの行に `(neural)` と付く。
+* `m17_cli` は初期値オン、`--classic` で従来の Codec 2。
+* FARGAN は 16 kHz で出すので、3.6 kHz の低域フィルター（127 タップ）を通して m17_pc の 8 kHz に落とす。
+  従来の復号より約 14 ms 遅れる（FARGAN の 10 ms ＋フィルター）。最初の 10 ms は無音。
+* 対象は 3200 の声だけ。1600（声＋データ）は従来の Codec 2 のまま。送信（符号化）も従来の Codec 2。
+* 重さ：1 フレーム（20 ms）あたり約 1.4 ms（x86-64 の 1 コア）。AVX2 は使わないので古い PC でも動く。
+* Codec2-mod は Codec 2 と同じ関数名を持つので、ビルドでは Codec2-mod と FARGAN を 1 つのオブジェクトにまとめ、
+  `c2f_*` 以外の名前を隠してからリンクする（`CMakeLists.txt`）。
 
 ## 使い方（m17_pc.exe）
 1. 「リフレクター」の一覧から選ぶ（ホストとポートが入る）。右隣の「モジュール」（A〜Z）を選ぶ。
@@ -62,16 +80,6 @@ m17_pc\build.bat
 7. 「受信した通話を recordings\ に保存」を入にすると、`recordings\` に通話ごとの WAV ができる（自分の送信のマイク音も `_tx_mic.wav` で残る）。
 8. ログ欄の内容は、すべて `m17_pc_log_YYYYMMDD.txt`（プログラムと同じフォルダー、UTF-8、日ごと）にも残る（2026-11-19 から）。
    交信のあとに、受信の欠落・CRC 誤り・EVM・周波数のずれを確かめられる。
-
-## 免許の照合
-「接続」を押すと、入れたコールサインで、総務省 電波利用ポータルの「無線局等情報検索」（アマチュア局）の検索結果を
-**既定のブラウザで開きます**（同じコールサインはアプリを閉じるまで 1 回だけ）。一覧に「（コールサイン）」がない場合、
-無線局の免許を受けずに送信すると電波法により罰せられる可能性がある旨を表示します。**照合の結果にかかわらず、アプリはそのまま使えます。**
-* 判定するのは自分の目です（アプリ自身は総務省のサイトに何も送りません。総務省の Web-API はアプリからの問い合わせを
-  HTTP 403 で断ったため、ブラウザで開く方式にしました）。
-* `/P`・`-1` などの付いたコールサインは、元のコールサインで検索します。日本のアマチュア局の形式（JA〜JS、7J〜7N、8J〜8N）でないものは照合しません。
-* 開いたページを見ると、コールサインが総務省のサイトに送られます。
-* `m17_pc.ini` に `license_check=0` と書くと、照合しません。
 
 設定は `m17_pc.ini`（プログラムの横）に残ります。送受信の音量は `m17_pc.ini` の `tx_gain_db`・`rx_gain_db`（dB、整数）で変えられます。
 
@@ -260,7 +268,6 @@ build_m17_pc\m17_cli.exe - JA1TEST --relay --rin 2 --rout 3 --ptt COM5:rts      
 
 ## 確かめたこと（2026-11-14）
 * 一覧の追加・削除：画面で「追加」→ 名前と説明を入れると `hosts\M17Hosts.txt` の最後に 1 行増えて一覧で選ばれ、「削除」→ 確認でその行だけが消える（ほかの行とコメントはそのまま）。
-* 免許の照合：作ったアドレスで、公開の局 JA1RL の検索結果（26 件）が表示される。`m17_cli --check JA1RL/P` はアドレスを表示する（`/P` を除いて検索）。
 * `m17_test`：CRC が M17 仕様書の検査値（空 = FFFF、"A" = 206E、"123456789" = 772B、00〜FF = 1C31）と一致、
   コールサイン `AB1CD` が仕様書の例 `00 00 00 9F DD 51` と一致、パケットの組み立てと読み取りが往復する。
 * パロット経由の往復：9.3 秒の声 → 232 パケット送信 → 232 パケット受信、欠落 0、CRC 誤り 0。
@@ -279,3 +286,5 @@ build_m17_pc\m17_cli.exe - JA1TEST --relay --rin 2 --rout 3 --ptt COM5:rts      
 ## ライセンス
 Codec 2 は LGPL-2.1 です（`LICENSE-codec2.txt`）。m17_pc.exe には Codec 2 が静的にリンクされているので、
 配布するときは Codec 2 のソースの入手先（https://github.com/drowe67/codec2 、v1.2.0）を添えます。
+ニューラル受信音声を入れたビルドには、Codec2-mod と Codec2-mod-neural（どちらも LGPL-2.1）と、
+その中の Opus の FARGAN（BSD-3-Clause、`LICENSE-opus.txt`）も静的にリンクされます。

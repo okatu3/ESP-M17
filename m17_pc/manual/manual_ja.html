@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>m17_pc 取扱説明書</title>
+<!-- m17_pc 取扱説明書のもと。PDF は Chromium（Playwright）の印刷で作る：A4、余白 16/16/18/16 mm、ページ番号は下中央 -->
+<style>
+  @page { size: A4; margin: 16mm 16mm 18mm 16mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "IPAPGothic", "IPAGothic", "Yu Gothic", "Meiryo", sans-serif; font-size: 9.6pt; line-height: 1.65;
+         color: #1f2a2e; margin: 0; }
+  h1 { font-size: 22pt; margin: 6mm 0 2mm; letter-spacing: .02em; }
+  h2 { font-size: 13pt; color: #0b5d63; border-bottom: 1.6px solid #13a89e; padding-bottom: 1.2mm; margin: 7mm 0 3mm;
+       break-after: avoid; }
+  h3 { font-size: 10.5pt; margin: 4.5mm 0 1.5mm; color: #0b5d63; break-after: avoid; }
+  p { margin: 1.6mm 0; }
+  code, .k { font-family: "IPAGothic", monospace; font-size: 8.8pt; background: #eef3f4; padding: 0 1.2mm; border-radius: 1mm; }
+  table { border-collapse: collapse; width: 100%; margin: 2mm 0 3mm; break-inside: avoid; }
+  th, td { border: 1px solid #c9d6d9; padding: 1.4mm 2.2mm; vertical-align: top; text-align: left; }
+  th { background: #e4eff0; font-weight: bold; }
+  ol, ul { margin: 1.5mm 0 2mm; padding-left: 6mm; }
+  li { margin: .8mm 0; }
+  .note { border-left: 4px solid #e08a1e; background: #fdf3e6; padding: 2mm 3mm; margin: 3mm 0; break-inside: avoid; }
+  .info { border-left: 4px solid #13a89e; background: #e9f6f5; padding: 2mm 3mm; margin: 3mm 0; break-inside: avoid; }
+  .new { display: inline-block; background: #13a89e; color: #fff; font-size: 7.5pt; padding: 0 1.6mm; border-radius: 1mm;
+         margin-left: 1.5mm; vertical-align: 1px; }
+  .pill { display: inline-block; border: 1px solid #13a89e; border-radius: 3mm; padding: 0 2.2mm; font-size: 8.8pt; }
+  pre { font-family: "IPAGothic", monospace; font-size: 8.4pt; background: #f2f5f6; padding: 2.5mm 3mm; border-radius: 1.5mm;
+        white-space: pre-wrap; break-inside: avoid; margin: 2mm 0; }
+  .cover { height: 250mm; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+           break-after: page; }
+  .cover img { width: 42mm; height: 42mm; }
+  .cover .sub { font-size: 11pt; color: #4a5b60; margin: 1mm 0; }
+  .cover table { width: 130mm; margin-top: 16mm; font-size: 9pt; }
+  .cover th { width: 26mm; }
+  .toc { columns: 2; column-gap: 10mm; padding-left: 6mm; }
+  .toc li { break-inside: avoid; }
+  .page { break-before: page; }
+  .sha { font-family: "IPAGothic", monospace; font-size: 7.8pt; }
+</style>
+</head>
+<body>
+
+<div class="cover">
+  <img src="../m17_pc_icon.png" alt="">
+  <h1>m17_pc 取扱説明書</h1>
+  <div class="sub">PC だけでつなぐ M17 局（Codec 2・4値FSK）</div>
+  <div class="sub">Windows 64 ビット版</div>
+  <table>
+    <tr><th>版</th><td>2026-12-21 版（ニューラル受信音声つき）</td></tr>
+    <tr><th>声の符号化</th><td>Codec 2 v1.2.0（LGPL-2.1、静的リンク）<br>受信のニューラル音声：Codec2-mod-neural（FARGAN）</td></tr>
+    <tr><th>動作環境</th><td>Windows 10 / 11（64 ビット）</td></tr>
+    <tr><th>ソース</th><td>https://github.com/okatu3/ESP-M17</td></tr>
+  </table>
+</div>
+
+<h2 style="margin-top:0">目次</h2>
+<ol class="toc">
+  <li>このアプリでできること</li>
+  <li>パッケージの中身</li>
+  <li>はじめに（インストール）</li>
+  <li>リフレクターにつなぐ</li>
+  <li>ニューラル音声で受信する</li>
+  <li>パロットで試す</li>
+  <li>リフレクター一覧の追加・削除</li>
+  <li>録音とログ</li>
+  <li>無線機モード（サウンドカード）</li>
+  <li>IC-705 を USB でつなぐ</li>
+  <li>中継モード（無線機 ⇔ リフレクター）</li>
+  <li>無線機からの操作（宛先コマンド）</li>
+  <li>設定ファイル m17_pc.ini</li>
+  <li>コマンド版 m17_cli.exe</li>
+  <li>困ったとき</li>
+  <li>できないこと（今の版）</li>
+  <li>ライセンス・注意事項</li>
+</ol>
+
+<div class="note"><b>送信の前に必ず：</b>M17（4値FSK・Codec 2）での送信が、あなたの無線局の免許の範囲に入っているか確かめてください。
+アマチュア無線の免許を持つ本人が、そのコールサインで送信してください。調整のうちはダミーロードを使ってください。</div>
+
+<h2>1. このアプリでできること</h2>
+<p><b>m17_pc</b> は、オープンなデジタル音声規格 <b>M17</b> の局を Windows の PC で動かすアプリです。声の圧縮には公開されている
+<b>Codec 2</b> を使い、特許のある方式（AMBE など）や他社の部品は使っていません。画面の「モード」で、つなぎ方を 3 通りから選びます。</p>
+<table>
+  <tr><th style="width:38mm">モード</th><th>内容</th></tr>
+  <tr><td>リフレクター（インターネット）</td><td>無線機なしで、PC だけで M17 リフレクター（mrefd、UDP 17000）に接続し、音声を送受信します。</td></tr>
+  <tr><td>無線機（サウンドカード）</td><td>PC のサウンド入出力につないだ FM 無線機で、M17 の電波を送受信します。4値FSK の変調・復調は PC の中で行います。</td></tr>
+  <tr><td>中継（無線機 ⇔ リフレクター）</td><td>無線機とリフレクターに同時につなぎ、通話を中継します（簡易ゲートウェイ）。</td></tr>
+</table>
+<pre> マイク → Codec 2 3200 で符号化 → 40 ms ごとに 1 パケット（54 バイト） ─┐
+                                                    ├ UDP 17000 ⇄ M17 リフレクター
+ スピーカー ← 適応再生 ← 復号（ニューラル／Codec 2 3200・1600） ←─────────┘</pre>
+<p>受けた声は、ニューラルボコーダー（FARGAN）で作り直して、よりなめらかな声で聞けます（5 章）。送る側は何も変わりません。</p>
+
+<h2>2. パッケージの中身</h2>
+<table>
+  <tr><th style="width:62mm">ファイル</th><th>中身</th></tr>
+  <tr><td><code>m17_pc.exe</code></td><td>画面付きのアプリ（ふだんはこれを使います）</td></tr>
+  <tr><td><code>m17_cli.exe</code></td><td>画面なしの版（試験・スクリプト用）</td></tr>
+  <tr><td><code>m17_test.exe</code></td><td>M17 のパケットと符号の自己検査（全部通れば終了コード 0）</td></tr>
+  <tr><td><code>hosts\M17Hosts.txt</code></td><td>リフレクターの一覧（UTF-8）</td></tr>
+  <tr><td><code>eq\705STANDARD.txt</code></td><td>IC-705 を USB で使うときの送信イコライザー（10 章）</td></tr>
+  <tr><td><code>m17_pc_取扱説明書.pdf</code></td><td>この説明書</td></tr>
+  <tr><td><code>はじめにお読みください.txt</code></td><td>簡単な説明</td></tr>
+  <tr><td><code>SHA256SUMS.txt</code></td><td>実行ファイルの SHA-256（改ざん・破損の確認用）</td></tr>
+  <tr><td><code>LICENSE.txt</code>・<code>LICENSE-codec2.txt</code>・<code>LICENSE-opus.txt</code>・<code>LICENSE-NOTICE.txt</code></td>
+      <td>使用許諾（m17_pc は GPL-2.0、Codec 2・Codec2-mod・Codec2-mod-neural は LGPL-2.1、FARGAN（Opus）は BSD-3-Clause）</td></tr>
+</table>
+
+<h2>3. はじめに（インストール）</h2>
+<ol>
+  <li>ZIP を右クリック →「すべて展開」で、好きな場所（例：デスクトップやドキュメント）に展開します。<b>ZIP の中から直接起動しないでください</b>
+      （設定や録音が保存できません）。<code>C:\Program Files</code> のような書き込みできない場所も避けてください。</li>
+  <li><code>m17_pc.exe</code> をダブルクリックします。インストール作業はありません。必要な DLL は Windows に最初からあるものだけです。</li>
+  <li>初めての起動で「Windows によって PC が保護されました」と出たら、「詳細情報」→「実行」を押します（署名のない新しいアプリのため）。</li>
+  <li>Windows ファイアウォールの確認が出たら、「プライベート ネットワーク」で許可してください（リフレクターとの UDP 通信に使います）。</li>
+</ol>
+<p>設定（<code>m17_pc.ini</code>）、ログ、録音は、すべて <code>m17_pc.exe</code> と同じフォルダーに作られます。フォルダーごとコピーすれば別の PC へ移せます。
+やめるときはフォルダーを消すだけです。</p>
+
+<h2>4. リフレクターにつなぐ</h2>
+<ol>
+  <li>「モード」を <span class="pill">リフレクター（インターネット）</span> にします。</li>
+  <li>「リフレクター」の一覧から選びます。ホストとポートが自動で入ります。右隣の「モジュール」（A〜Z）を選びます。</li>
+  <li>「コールサイン」に自局のコールサインを入れます（9 文字まで。英大文字・数字・<code>-</code> <code>/</code> <code>.</code>）。「宛先」はふつう <code>@ALL</code> のままにします。</li>
+  <li>「マイク」と「スピーカー」（受けた声を出す機器）を選びます。機器は名前で覚えるので、USB を抜き差ししても選び直さずに済みます。</li>
+  <li>「接続」を押します。状態が「接続中」になれば完了です。交信が来ると鳴り、相手・宛先・方式（Codec 2 3200 / 1600）・欠落率と、受信履歴が出ます。</li>
+  <li><b>送信：</b>「送信 PTT（F2）」ボタンか <b>F2</b> キーで送信を始め、もう一度押すと終わります（押している間ではなく、押すたびに入／切）。
+      180 秒で自動的に止まります。最初の送信の前に確認が出ます。</li>
+  <li>終わるときは「切断」を押します。</li>
+</ol>
+<div class="info"><b>リフレクターのパロット：</b>多くのリフレクター（mrefd）は、宛先を <code>#PARROT</code> にして送ると、その声（10〜20 秒まで）を自分にだけ送り返してくれます。
+実際のネット越しの音質確認に便利です。</div>
+
+<h2>5. ニューラル音声で受信する<span class="new">NEW</span></h2>
+<p>受けた Codec 2 3200 の声を、M17 Project の <b>Codec2-mod-neural</b>（Opus の FARGAN ニューラルボコーダー）で作り直して再生します。
+従来の Codec 2 の機械的な響きが減り、より自然な声になります。<b>送る側は何も変わらず</b>、相手の局にも設定は要りません。</p>
+<ul>
+  <li>画面右下のスイッチ <b>「ニューラル音声で受信（FARGAN）」</b> で入／切します。<b>初期値は入</b>です。</li>
+  <li><b>通話中でも切り替えられます。</b>次のパケット（40 ms 以内）から音が変わるので、同じ通話で聞き比べができます。</li>
+  <li>切り替えるとログに「受信音声: ニューラル（FARGAN）」または「受信音声: 従来の Codec 2」と出ます。ニューラルで聞いた通話は、終わりの行に <code>(neural)</code> と付きます。</li>
+  <li>設定は <code>m17_pc.ini</code> の <code>neural_rx</code>（1＝入、0＝切）に残ります。</li>
+  <li>リフレクターからの声も、無線機で受けた声も、中継のときも同じように効きます。「録音」の WAV もニューラルの声で残ります。</li>
+</ul>
+<table>
+  <tr><th style="width:38mm">項目</th><th>内容</th></tr>
+  <tr><td>対象</td><td>受信した Codec 2 3200 の声。1600（声＋データ）は従来の Codec 2 で再生します。送信（符号化）はいつも従来の Codec 2 です。</td></tr>
+  <tr><td>遅れ</td><td>従来より約 14 ms 遅れます。通話の最初の 10 ms は無音です（聞いて分かる差ではありません）。</td></tr>
+  <tr><td>PC の負荷</td><td>20 ms の声に約 1.4 ms の計算（x86-64 の 1 コア）。AVX2 のない古い PC でも動きます。</td></tr>
+  <tr><td>音の帯域</td><td>FARGAN は 16 kHz で声を作り、m17_pc の 8 kHz に落として（3.6 kHz までの帯域）再生します。</td></tr>
+</table>
+<div class="info">スイッチが灰色で「ニューラル音声（このビルドにはありません）」と出ているときは、ニューラルを入れずにビルドした m17_pc です。
+従来の Codec 2 で再生します。</div>
+
+<h2>6. パロットで試す（ネットに出さずに試験）</h2>
+<p>「パロットで試す」を押すと、アプリの中で試験用のリフレクターが動き、ホストが <code>127.0.0.1</code>、ポートが <code>17000</code> になります。
+「接続」して F2 で話し、もう一度 F2 で止めると、1 秒後に自分の声が返ってきます。マイクと音量の確認や、ニューラル音声の入／切の聞き比べに使ってください。
+このときは何もネットに出ず、送信の確認も出ません。もう一度ボタンを押すと止まります（ボタンは「パロットを止める」に変わっています）。
+ポートは <code>m17_pc.ini</code> の <code>parrot_port</code> で変えられます。</p>
+
+<h2>7. リフレクター一覧の追加・削除</h2>
+<ul>
+  <li><b>追加：</b>一覧にないリフレクターは、ホストとポートを入れて「追加」を押します。名前（例 <code>M17-XXX</code>、空白なし）と説明を聞かれ、
+      <code>hosts\M17Hosts.txt</code> の最後に 1 行増えます。接続中に押すと、リフレクターが名乗った名前が最初から入ります。</li>
+  <li><b>削除：</b>一覧で選んで「削除」を押すと、確認のあとその行だけが消えます（接続中は押せません）。</li>
+  <li>一覧のファイルはメモ帳でも編集できます。1 行に「名前 ホスト ポート # 説明」（UTF-8）。</li>
+</ul>
+
+<h2>8. 録音とログ</h2>
+<ul>
+  <li>「受信した通話を recordings に保存」を入にすると、<code>recordings\</code> フォルダーに通話ごとの WAV ができます。自分の送信のマイク音も <code>_tx_mic.wav</code> で残ります。</li>
+  <li>ログ欄の内容は、すべて <code>m17_pc_log_YYYYMMDD.txt</code>（日ごと、UTF-8）にも残ります。受信の欠落・CRC 誤り・EVM（電波のきれいさ）・周波数のずれを後から確かめられます。</li>
+</ul>
+
+<h2>9. 無線機モード（サウンドカード）</h2>
+<p>「モード」を <span class="pill">無線機（サウンドカード）</span> にすると、PC のサウンド入出力につないだ FM 無線機と M17 で送受信します。ESP32 のモデムは要りません。
+設定は「無線機の設定」ボタンで開く画面で行います。</p>
+<h3>つなぎ方</h3>
+<table>
+  <tr><th>無線機の DATA 端子（6 ピン ミニDIN、9600bps 用）</th><th>PC 側</th></tr>
+  <tr><td>1 番 DATA IN</td><td>← PC の音声出力</td></tr>
+  <tr><td>4 番 DATA OUT（9600）</td><td>→ PC の音声入力</td></tr>
+  <tr><td>2 番 GND</td><td>GND</td></tr>
+</table>
+<p>USB のオーディオインターフェース（Digirig など）を使うと楽です。</p>
+<div class="note"><b>マイク端子・スピーカー端子では通りません。</b>300 Hz〜3 kHz の声の帯域を通すと、雑音がなくても 1 フレームも復調できないことを試験で確認しています。
+必ず 9600bps 用の DATA 端子を使ってください（DATA 端子のない IC-705 は次の章の方法で）。</div>
+<h3>「無線機の設定」の項目</h3>
+<table>
+  <tr><th style="width:38mm">項目</th><th>内容</th></tr>
+  <tr><td>無線機から・無線機へ</td><td>無線機につないだサウンドデバイス。「内部で折り返す（試験・音は出ない）」を選ぶと、PC の中で送信を受信に戻す試験ができます。</td></tr>
+  <tr><td>PTT・ポート</td><td>なし（VOX・手動）・RTS・DTR・CI-V（Icom）から選び、ポートを一覧から選びます。IC-705 は「IC-705（CI-V）」と書いてある方です（「GPS など」の方ではありません）。</td></tr>
+  <tr><td>CI-V アドレス・速度</td><td>16 進。IC-705 は A4、115200。</td></tr>
+  <tr><td>送信レベル</td><td>既定 -10 dBFS。無線機の偏移が適切になるよう合わせます。</td></tr>
+  <tr><td>送信遅延</td><td>PTT を入れてから信号を出すまで（既定 150 ms）。</td></tr>
+  <tr><td>送信の変調を反転する</td><td>相手と極性が逆のときに入れます（受信は反転を自動で判定し、ログに「inverted」と出ます）。</td></tr>
+  <tr><td>他局が送信中は、PTT を押しても送信しない</td><td>入れると、チャンネルが空くまで自分の送信を待ちます（中継と返事は、いつも空くまで待ちます）。</td></tr>
+</table>
+<div class="note">Windows のサウンド設定で、そのデバイスの「拡張機能（オーディオの機能強化）」や自動音量調整は切ってください。4値FSK の波形がくずれます。</div>
+<h3>悪いフレームの消音</h3>
+<p>M17 の声のビットには検査がないため、誤り訂正で直しきれなかったフレームは「キュッ」と大きく鳴ります。そこで、無線機から受けたフレームの
+Viterbi の値（ビット換算）が <code>mute_viterbi</code>（既定 35）を超えるか、EVM が <code>mute_evm_pct</code>/100（既定 0.5）を超えたら、無音に置き換えます。
+受信の終わりのログに <code>muted N</code> と出ます。<code>mute_viterbi=0</code> で無効になります。</p>
+
+<h2>10. IC-705 を USB でつなぐ</h2>
+<p>IC-705 には 9600bps 用の DATA 端子がないので、USB の音声だけで M17 を通す工夫をしています。「無線機の設定」で
+<b>「USB でつなぐ（受信は 12 kHz の IF、送信は補正）」</b>を入にすると、実測した値が入ります。</p>
+<h3>無線機側の設定</h3>
+<ul>
+  <li>モード：<b>FM-D</b></li>
+  <li>DATA MOD：<b>USB</b></li>
+  <li>外部端子 &gt; USB AF/IF出力 &gt; 出力選択：<b>IF</b>（受信は検波前の 12 kHz IF を PC で FM 検波します）</li>
+  <li>PTT：CI-V（アドレス A4、ポートは「IC-705（CI-V）」、115200 bps）</li>
+</ul>
+<h3>m17_pc 側の設定</h3>
+<table>
+  <tr><th style="width:38mm">項目</th><th>値</th></tr>
+  <tr><td>無線機から・無線機へ</td><td>どちらも「USB Audio CODEC」</td></tr>
+  <tr><td>送信レベル</td><td><b>-47</b>（初期値の -10 では割れます）</td></tr>
+  <tr><td>戻す下限・補正後のレベル</td><td>50 Hz・30 dB（実測値。「USB でつなぐ」を入にすると入ります）</td></tr>
+  <tr><td>送信 EQ</td><td><b>705STANDARD</b>（既定。同梱の <code>eq\705STANDARD.txt</code>）</td></tr>
+</table>
+<p>受けた声を聞くスピーカーは、最初の画面の「スピーカー」で選びます（USB Audio CODEC は選ばないでください）。</p>
+<h3>送信イコライザー</h3>
+<p>IC-705 は FM-D でもプリエンファシスと低域カット（110 Hz・2 次）が掛かるため、PC 側で逆の特性をかけてから出します。
+さらに確実に通すために<b>送信イコライザー</b>を使います。</p>
+<ul>
+  <li>「送信 EQ」の一覧には、<code>eq\</code> フォルダーにある <code>*.txt</code> が出ます。機種ごとに 1 ファイル置けば選べます。空欄なら使いません。</li>
+  <li>イコライザーのファイルは、ソースの <code>taikou-test1-1</code>（2 台の IC-705 をダミーロードで対向させて測る道具）で作ります。</li>
+  <li>送信イコライザーを使った電波は、相手にイコライザーがなくても受かります。<b>受信側にイコライザーは要りません</b>（掛けると 2 回掛かって受かりません）。</li>
+</ul>
+<div class="info"><b>実績</b>（2026-11-18〜19、IC-705 2 台・ダミーロード、画面どうし・マイクから）：4 回の送信すべて 1 通話で受信、欠落 0、EVM 平均 0.13〜0.17。</div>
+<div class="note"><b>2 台の無線機を 1 台の PC で使うとき：</b>受けた声の再生先がもう 1 台の無線機の USB オーディオになっていると、
+受けた声が相手の送信に混ざって通話が細切れになります。最初の画面の「スピーカー」を PC のスピーカーにしてください。
+ログに <code>[W] the received voice plays on ...</code> と出たら、この状態です。</div>
+
+<h2>11. 中継モード（無線機 ⇔ リフレクター）</h2>
+<p>「モード」を <span class="pill">中継（無線機 ⇔ リフレクター）</span> にすると、無線機とリフレクターに同時につなぎ、通話を中継します。</p>
+<ul>
+  <li><b>無線機 → リフレクター：</b>無線機で受けた M17 の通話を、そのままリフレクターへ送ります（いつも入）。送信元は話した局のコールサインです。</li>
+  <li><b>リフレクター → 無線機：</b>「無線機の設定」で「リフレクターの通話を、無線機から送信する」に印を付けたときだけ。
+      リフレクターに誰かが話すたびに<b>自動で電波が出ます</b>（接続時に確認が出ます）。送信元は既定で自局のコールサインです。</li>
+  <li>同時に中継するのは 1 通話だけ（先に始まった方）。中継にも 180 秒の送信時間の上限がかかります。</li>
+  <li>自分の PTT は、リフレクターと無線機の両方に送ります。</li>
+  <li>リフレクターを選ばずに（未接続で）始め、無線機からつなぐこともできます（次の章）。</li>
+</ul>
+<div class="note">ほかの人の通話を自局の電波で送る（リフレクター → 無線機）ことは、免許や運用の条件によっては認められません。使う前に確かめてください。
+無人で動かさず、そばで監視してください。</div>
+
+<h2>12. 無線機からの操作（宛先コマンド）</h2>
+<p>中継モードのとき、フィールドの無線機から<b>宛先（DST）欄</b>に次を入れて短く送信すると、m17_pc がつなぎ先を変えます（M17Gateway・mspot と同じ約束事）。
+コマンドの通話はリフレクターへは送りません。</p>
+<table>
+  <tr><th style="width:28mm">無線機の宛先</th><th>動作</th><th style="width:58mm">返事（宛先表示＋ビープ）</th></tr>
+  <tr><td><code>M17-XXX A</code></td><td>リフレクター M17-XXX のモジュール A につなぐ（9 文字目がモジュール。名前は一覧で探す）</td><td><code>M17-XXX A</code>・2 回／<code>LINK FAIL</code>・3 回／<code>NOT FOUND</code>・3 回</td></tr>
+  <tr><td><code>UNLINK</code> か <code>U</code></td><td>切断する</td><td><code>UNLINKED</code>・1 回</td></tr>
+  <tr><td><code>INFO</code> か <code>I</code></td><td>今のつなぎ先を知らせる</td><td><code>M17-XXX A</code>・2 回／<code>UNLINKED</code>・1 回</td></tr>
+  <tr><td><code>ECHO</code> か <code>E</code></td><td>話した声（60 秒まで）を 1 秒後に送り返す</td><td>宛先 <code>ECHO</code> で自分の声</td></tr>
+  <tr><td>それ以外（<code>@ALL</code> など）</td><td>ふつうの通話としてリフレクターへ中継</td><td>—</td></tr>
+</table>
+<p>返事は自局のコールサインで、チャンネルが空いてから送ります。「無線機の設定」の「無線機からの操作を受け付け、返事を送信する」で切れます（既定は入）。</p>
+
+<h2>13. 設定ファイル m17_pc.ini</h2>
+<p>画面で変えた設定は、<code>m17_pc.exe</code> の横の <code>m17_pc.ini</code> に自動で残ります（「接続」を押したとき、「無線機の設定」で OK を押したとき、アプリを閉じたときに書かれます。
+展開しただけではまだありません）。画面にない項目は、<b>アプリを閉じてから</b>メモ帳で書き足します。</p>
+<table>
+  <tr><th style="width:20mm">場所</th><th style="width:66mm">キー</th><th>内容</th></tr>
+  <tr><td>[m17_pc]</td><td><code>neural_rx</code></td><td>ニューラル音声で受信（1＝入、0＝切。画面のスイッチと同じ）</td></tr>
+  <tr><td>[m17_pc]</td><td><code>tx_gain_db</code>・<code>rx_gain_db</code></td><td>送信（マイク）・受信（スピーカー）の音量補正（dB、整数）</td></tr>
+  <tr><td>[m17_pc]</td><td><code>save_rx</code></td><td>受信した通話を録音する（画面のスイッチと同じ）</td></tr>
+  <tr><td>[m17_pc]</td><td><code>parrot_port</code></td><td>内蔵パロットのポート（既定 17000）</td></tr>
+  <tr><td>[radio]</td><td><code>tx_level_db</code>・<code>tx_delay_ms</code>・<code>tx_invert</code></td><td>送信レベル・送信遅延・変調の反転</td></tr>
+  <tr><td>[radio]</td><td><code>usb_radio</code>・<code>pre_floor_hz</code>・<code>pre_gain_db</code>・<code>radio_hp_hz</code>・<code>radio_hp_order</code>・<code>radio_preemph_us</code></td><td>IC-705 など USB 接続の補正</td></tr>
+  <tr><td>[radio]</td><td><code>tx_eq</code></td><td>送信イコライザーのファイル</td></tr>
+  <tr><td>[radio]</td><td><code>mute_viterbi</code>・<code>mute_evm_pct</code></td><td>悪いフレームの消音のしきい値（既定 35・50）</td></tr>
+  <tr><td>[radio]</td><td><code>busy_lock</code></td><td>他局が送信中は PTT を押しても送信しない</td></tr>
+  <tr><td>[radio]</td><td><code>relay_to_radio</code>・<code>relay_keep_src</code>・<code>relay_commands</code>・<code>relay_cushion_ms</code></td><td>中継モードの設定</td></tr>
+</table>
+
+<h2>14. コマンド版 m17_cli.exe</h2>
+<p>コマンドプロンプトで使う、画面のない版です。試験や自動化に使います。<code>m17_cli -l</code> でサウンドデバイスの番号を表示します。
+受信はニューラル音声が初期値で、<code>--classic</code> を付けると従来の Codec 2 になります。</p>
+<pre>m17_cli.exe parrot N0CALL --module C --tx-wav 声.wav --tx-at 1 --wav 保存先 -n --time 24
+    （内蔵パロットに WAV を送り、返ってきた声を保存）
+m17_cli.exe m17.openquad.net 自局 --module A --dest "#PARROT" --tx-wav 声.wav --tx-at 2 --wav 保存先 -n --time 20
+    （本物のリフレクターのパロットで試す）
+m17_cli.exe radio JA1TEST --loop --tx-wav 声.wav --tx-at 1 -n --time 6
+    （無線機モードを PC の中で折り返して試す）
+m17_cli.exe radio 自局 --rin 2 --rout 3 --ptt COM5:rts
+    （DATA 端子の無線機、RTS で PTT）
+m17_cli.exe radio 自局 --ic705 --rdev "USB Audio CODEC" --ptt COM7:civ --tx-eq eq\705STANDARD.txt
+    （IC-705 を USB で）
+m17_cli.exe - 自局 --relay --rin 2 --rout 3 --ptt COM5:rts
+    （中継モードを未接続で始め、無線機からつなぐ）</pre>
+<p>主なオプション：<code>--module</code>・<code>--dest</code>・<code>--time 秒</code>・<code>--tx-wav</code>・<code>--tx-at 秒</code>・<code>--tx-mic 秒</code>・<code>--wav フォルダー</code>・
+<code>--mic N</code>・<code>--spk N</code>・<code>--classic</code>・<code>--rin N</code>・<code>--rout N</code>・<code>--ptt COMx:rts|dtr|civ</code>・<code>--civ-addr</code>・<code>--tx-level</code>・
+<code>--tx-delay</code>・<code>--tx-invert</code>・<code>--ic705</code>・<code>--tx-eq</code>・<code>--mute V E</code>・<code>--busy-lock</code>・<code>--relay</code>・<code>--relay-to-radio</code>・<code>--no-commands</code>。</p>
+
+<h2>15. 困ったとき</h2>
+<table>
+  <tr><th style="width:52mm">症状</th><th>確かめること</th></tr>
+  <tr><td>「接続を断られました」</td><td>コールサインの綴り、モジュール。リフレクターによっては登録や許可が要ります。別のリフレクターやモジュールで試してください。</td></tr>
+  <tr><td>「接続しています …」のまま</td><td>ネット接続、ファイアウォール（UDP 17000 の許可）、ホスト名。止まっているリフレクターもあります。</td></tr>
+  <tr><td>声が返ってこない・聞こえない</td><td>まず「パロットで試す」でマイクとスピーカーを確認。画面の「マイク」「スピーカー」の選択、Windows の音量、アプリのマイク使用許可（プライバシー設定）を確かめてください。</td></tr>
+  <tr><td>声が小さい・大きい</td><td><code>m17_pc.ini</code> の <code>tx_gain_db</code>・<code>rx_gain_db</code></td></tr>
+  <tr><td>受けた声の感じが気になる</td><td>「ニューラル音声で受信」を入／切して聞き比べてください（通話中でも切り替えられます）。</td></tr>
+  <tr><td>無線機モードで 1 フレームも受からない</td><td>DATA 端子（9600bps 用）につないでいるか。マイク・スピーカー端子では通りません。Windows の音声の拡張機能を切ったか。相手と極性が逆でないか。</td></tr>
+  <tr><td>受信が細切れ・「キュッ」と鳴る</td><td>受信レベル、周波数のずれ（ログの EVM・周波数）。受けた声の再生先が無線機になっていないか（10 章）。</td></tr>
+  <tr><td>PTT が入らない</td><td>「無線機の設定」のポート（IC-705 は「IC-705（CI-V）」の方）と方式（RTS・DTR・CI-V）。CI-V のアドレスと速度。</td></tr>
+  <tr><td>ログに <code>[W] the radio output ran dry</code>・<code>[W] the transmit equalizer clipped</code></td><td>送信中の音の途切れ・イコライザーの振り切れ。PC の負荷や送信レベルを見直してください。</td></tr>
+  <tr><td>動作を確かめたい</td><td><code>m17_test.exe</code> を実行し、全部通るか（終了コード 0）。</td></tr>
+</table>
+
+<h2>16. できないこと（今の版）</h2>
+<ul>
+  <li>送信は Codec 2 3200 だけ（1600 ＋ データの送信はしません）。受信は 3200 と 1600 を再生します。</li>
+  <li>ニューラル音声は 3200 の受信だけです（1600 は従来の Codec 2）。</li>
+  <li>META（位置情報・テキスト）は送らず、受信しても表示しません。</li>
+  <li>パケットモード（M17P）、暗号化には対応しません。</li>
+  <li>中継で、複数の通話を同時に扱うことはしません。</li>
+</ul>
+
+<h2>17. ライセンス・注意事項</h2>
+<ul>
+  <li>m17_pc のソースは https://github.com/okatu3/ESP-M17 で公開しています（GPL-2.0、<code>LICENSE.txt</code>）。</li>
+  <li>声の符号化に <b>Codec 2</b>（David Rowe ほか、LGPL-2.1、<code>LICENSE-codec2.txt</code>）を静的にリンクしています。
+      ソースは https://github.com/drowe67/codec2 （タグ 1.2.0）から入手できます。</li>
+  <li>ニューラル音声に <b>Codec2-mod</b> と <b>Codec2-mod-neural</b>（M17 Project、LGPL-2.1）を静的にリンクしています。
+      ソースは https://github.com/M17-Project/Codec2-mod 、https://github.com/M17-Project/Codec2-mod-neural から入手できます。
+      その中の FARGAN の実行部は Opus（Xiph.Org Foundation ほか、BSD-3-Clause、<code>LICENSE-opus.txt</code>）のものです。</li>
+  <li>m17_pc のソースは、別の版の Codec 2・Codec2-mod-neural と組み合わせてビルドし直せます。</li>
+  <li>M17 の仕様：https://spec.m17project.org/</li>
+  <li>このソフトウェアは無保証です。電波の発射は、ご自身の無線局の免許と運用の条件の範囲で、ご自身の責任で行ってください。</li>
+</ul>
+<!--SHA-->
+
+</body>
+</html>

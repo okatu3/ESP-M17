@@ -15,6 +15,7 @@
 
 #include "audio_win.h"
 #include "mic_win.h"
+#include "neural_rx.h"
 #include "wav.h"
 
 #define CONN_RETRY_MS     5000
@@ -33,6 +34,7 @@ static struct CODEC2 *s_c3200_tx, *s_c3200_rx, *s_c1600_rx;
 static radio_t *s_radio;                  /* radio mode: the sound-card modem instead of the UDP socket */
 static bool s_use_net;                        /* the reflector link is used (reflector or relay mode) */
 static uint8_t s_sil3200[8];              /* Codec 2 3200 frame of silence (ends a relayed call cleanly) */
+static volatile LONG s_neural;            /* received 3200 voice through FARGAN (neural_rx.c); switchable live */
 
 static double now_ms(void)
 {
@@ -90,6 +92,17 @@ void me_default_cfg(me_cfg_t *c)
     c->gw_rf_to_net = true;
     c->gw_cushion_ms = 200;
     c->gw_commands = c->gw_replies = true;
+    c->neural = true;
+}
+
+bool me_neural_available(void)
+{
+    return nr_available();
+}
+
+void me_set_neural(bool on)
+{
+    InterlockedExchange(&s_neural, on ? 1 : 0);
 }
 
 static void set_link(me_link_t l)
@@ -209,6 +222,7 @@ static struct {
     wav_t wav;
     audio_stats_t at_start;
     bool from_rf;
+    bool neural;                          /* the FARGAN decoder is playing this call */
 } R;
 
 /* ---------------------------------------------------------------- relay (gateway) */
@@ -545,8 +559,8 @@ static void rx_finish(const char *why)
         under = audio_stats(s_spk)->underruns - R.at_start.underruns;
     }
     float secs = R.frames ? R.frames * 0.02f : R.other * 0.04f;
-    logf_("    end%s: %.1f s %s, packets %u, lost %u, CRC errors %u, underruns %u%s", why, secs, R.type, R.packets,
-          R.lost, R.bad_crc, under, R.other ? "  [no voice in this stream]" : "");
+    logf_("    end%s: %.1f s %s%s, packets %u, lost %u, CRC errors %u, underruns %u%s", why, secs, R.type,
+          R.neural ? " (neural)" : "", R.packets, R.lost, R.bad_crc, under, R.other ? "  [no voice in this stream]" : "");
     EnterCriticalSection(&s_cs);
     s_st.rx = false;
     s_st.rx_dbfs = -99;
@@ -576,6 +590,7 @@ static void rx_start(const m17_stream_t *s, double t, bool from_rf)
     R.first = R.last = t;
     R.next_fn = s->fn;
     R.packets = R.lost = R.other = R.bad_crc = R.frames = 0;
+    R.neural = false;                     /* reset by the first 3200 frame */
     if (s_spk) {
         R.at_start = *audio_stats(s_spk);
     }
@@ -631,8 +646,17 @@ static void rx_stream(const m17_pkt_t *k, double t, bool from_rf)
     int16_t pcm[320];
     float lv = -99;
     if (s->type == M17_TYPE_V3200 || ((s->type & 1) && ((s->type >> 1) & 3) == 2)) {
+        bool nn = s_neural != 0 && nr_available();
+        if (nn && !R.neural) {
+            nr_reset();                           /* a new call, or switched on during one */
+        }
+        R.neural = nn;
         for (int i = 0; i < 2; ++i) {
-            codec2_decode(s_c3200_rx, pcm, s->payload + 8 * i);
+            if (nn) {
+                nr_decode(pcm, s->payload + 8 * i);
+            } else {
+                codec2_decode(s_c3200_rx, pcm, s->payload + 8 * i);
+            }
             play(pcm, &lv);
         }
     } else if ((s->type & 1) && ((s->type >> 1) & 3) == 3) {
@@ -1313,6 +1337,7 @@ bool me_start(const me_cfg_t *c, me_log_fn log)
         s_cfg.module = 'A';
     }
     s_log = log;
+    me_set_neural(s_cfg.neural);
     memset(&s_st, 0, sizeof(s_st));
     s_st.mic_dbfs = s_st.rx_dbfs = -99;
     InterlockedExchange(&s_stop, 0);

@@ -1,6 +1,7 @@
 @echo off
 rem Builds build_m17_pc\ (m17_pc.exe with a window, m17_cli.exe for scripts, m17_test.exe) with CMake and Ninja,
 rem using w64devkit in %W64DEVKIT% (default %USERPROFILE%\tools\w64devkit) and Codec 2 in %USERPROFILE%\tools\codec2.
+rem Optional: Codec2-mod and Codec2-mod-neural in %USERPROFILE%\tools\ add the neural receive voice (see README.md).
 setlocal
 if not defined W64DEVKIT set "W64DEVKIT=%USERPROFILE%\tools\w64devkit"
 if not exist "%W64DEVKIT%\bin\gcc.exe" (

@@ -8,6 +8,7 @@
  *     --tx-mic S         transmit from the microphone (--mic N) for S seconds, starting at --tx-at (tests)
  *     --wav DIR          save received calls            -n            no speaker
  *     --mic N / --spk N  devices (see -l)               --jitter MS   --tx-gain dB   --rx-gain dB
+ *     --classic          received 3200 voice with the classic Codec 2 decoder instead of the neural one (FARGAN)
  *   m17_cli parrot CALLSIGN [options]                 (the built-in test reflector on 127.0.0.1:--port, default 17000)
  *   m17_cli radio CALLSIGN [options]                  (a radio on the sound card, 4FSK made here, see radio_win.h)
  *     --rin N / --rout N sound input / output of the radio (see -l)
@@ -47,7 +48,6 @@
 #include <string.h>
 
 #include "audio_win.h"
-#include "license_check.h"
 #include "m17_engine.h"
 #include "m17_parrot.h"
 #include "mic_win.h"
@@ -98,17 +98,6 @@ int main(int argc, char **argv)
     me_cfg_t c;
     me_default_cfg(&c);
     double run_s = 0, tx_at = 3, tx_mic_s = 0;
-    if (argc > 2 && strcmp(argv[1], "--check") == 0) {   /* prints the licence search address (sends nothing) */
-        char base[16], url[400];
-        license_base_call(argv[2], base);
-        if (!license_is_japanese(base)) {
-            fprintf(stderr, "%s: not a Japanese amateur callsign, no check\n", base);
-            return 2;
-        }
-        license_search_url(base, url, sizeof(url));
-        printf("%s\n", url);
-        return 0;
-    }
     if (argc > 1 && strcmp(argv[1], "-l") == 0) {
         fprintf(stderr, "microphones:\n");
         mic_list_devices();
@@ -119,7 +108,7 @@ int main(int argc, char **argv)
     if (argc < 3) {
         fprintf(stderr, "usage: m17_cli HOST CALLSIGN [--port N] [--module X] [--dest CALL] [--time S] [--tx-wav F]\n"
                         "       [--tx-at S] [--wav DIR] [-n] [--mic N] [--spk N] [--jitter MS]\n"
-                        "       [--tx-gain dB] [--rx-gain dB]\n"
+                        "       [--tx-gain dB] [--rx-gain dB] [--classic]\n"
                         "   or: m17_cli parrot CALLSIGN [same options]   (built-in test reflector on 127.0.0.1)\n"
                         "   or: m17_cli radio CALLSIGN [same options] [--rin N] [--rout N] [--ptt COM5:rts|dtr|civ]\n"
                         "       [--civ-addr A4] [--civ-baud 115200] [--tx-level dBFS] [--tx-delay MS] [--tx-invert]\n"
@@ -201,6 +190,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--no-commands")) { c.gw_commands = false; }
         else if (!strcmp(a, "--no-answers")) { c.gw_replies = false; }
         else if (!strcmp(a, "--busy-lock")) { c.busy_lock = true; }
+        else if (!strcmp(a, "--classic")) { c.neural = false; }
         else if (!strcmp(a, "--test-rf") && c.test_rf_n < 6) {   /* WAV[:CALL[:SECONDS[:DEST]]] */
             char w[260] = "", call[16] = "", at[16] = "", dst[16] = "";
             snprintf(w, sizeof(w), "%s", v);
