@@ -42,10 +42,29 @@
 cmake -S %USERPROFILE%\tools\codec2 -B %USERPROFILE%\tools\codec2\build_w64 -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DUNITTEST=OFF -DBUILD_SHARED_LIBS=OFF
 cmake --build %USERPROFILE%\tools\codec2\build_w64
 ```
+ニューラル受信音声（任意）を入れるときは、`%USERPROFILE%\tools\` に次の 2 つを並べて置く（ビルドは m17_pc の CMake がする）：
+```
+git clone https://github.com/M17-Project/Codec2-mod.git        %USERPROFILE%\tools\Codec2-mod
+git clone https://github.com/M17-Project/Codec2-mod-neural.git %USERPROFILE%\tools\Codec2-mod-neural
+```
+無ければ、ニューラルなしでいつもどおりビルドされる（画面のスイッチは押せない表示になる）。
 そのあと：
 ```
 m17_pc\build.bat
 ```
+
+## ニューラル受信音声（FARGAN）
+受けた Codec 2 3200 の声を、M17 Project の [Codec2-mod-neural](https://github.com/M17-Project/Codec2-mod-neural)
+（Opus の FARGAN ニューラルボコーダー）で作り直して再生する。送る側は何も変わらず、ビットストリームも同じ。
+* 画面右下のスイッチ **「ニューラル音声で受信（FARGAN）」** でオン／オフ（初期値オン、`m17_pc.ini` の `neural_rx`）。
+  **通話中でも切り替えられ**、次のパケットから変わる。ログに「受信音声: …」と出て、通話の終わりの行に `(neural)` と付く。
+* `m17_cli` は初期値オン、`--classic` で従来の Codec 2。
+* FARGAN は 16 kHz で出すので、3.6 kHz の低域フィルター（127 タップ）を通して m17_pc の 8 kHz に落とす。
+  従来の復号より約 14 ms 遅れる（FARGAN の 10 ms ＋フィルター）。最初の 10 ms は無音。
+* 対象は 3200 の声だけ。1600（声＋データ）は従来の Codec 2 のまま。送信（符号化）も従来の Codec 2。
+* 重さ：1 フレーム（20 ms）あたり約 1.4 ms（x86-64 の 1 コア）。AVX2 は使わないので古い PC でも動く。
+* Codec2-mod は Codec 2 と同じ関数名を持つので、ビルドでは Codec2-mod と FARGAN を 1 つのオブジェクトにまとめ、
+  `c2f_*` 以外の名前を隠してからリンクする（`CMakeLists.txt`）。
 
 ## 使い方（m17_pc.exe）
 1. 「リフレクター」の一覧から選ぶ（ホストとポートが入る）。右隣の「モジュール」（A〜Z）を選ぶ。
@@ -279,3 +298,5 @@ build_m17_pc\m17_cli.exe - JA1TEST --relay --rin 2 --rout 3 --ptt COM5:rts      
 ## ライセンス
 Codec 2 は LGPL-2.1 です（`LICENSE-codec2.txt`）。m17_pc.exe には Codec 2 が静的にリンクされているので、
 配布するときは Codec 2 のソースの入手先（https://github.com/drowe67/codec2 、v1.2.0）を添えます。
+ニューラル受信音声を入れたビルドには、Codec2-mod と Codec2-mod-neural（どちらも LGPL-2.1）と、
+その中の Opus の FARGAN（BSD-3-Clause、`LICENSE-opus.txt`）も静的にリンクされます。

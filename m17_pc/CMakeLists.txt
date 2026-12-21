@@ -19,6 +19,36 @@ add_library(m17_core STATIC m17.c m17_engine.c m17_parrot.c license_check.c audi
 target_include_directories(m17_core PUBLIC "${CMAKE_CURRENT_LIST_DIR}" "${RF_CORE}")
 target_compile_definitions(m17_core PRIVATE _USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(m17_core PUBLIC codec2 ws2_32 winmm)
+target_sources(m17_core PRIVATE neural_rx.c)
+
+# Neural receive voice (optional): M17-Project/Codec2-mod-neural (FARGAN) with M17-Project/Codec2-mod next to it.
+# Both are LGPL-2.1; FARGAN's runtime from Opus is BSD-3-Clause. Codec2-mod has the same function names as Codec 2
+# (codec2_decode, kiss_fft, ...), so its objects and FARGAN's are linked into one object with only c2f_* left global.
+# Without them m17_pc builds as before and plays the classic Codec 2 voice.
+set(C2NEURAL_DIR "$ENV{USERPROFILE}/tools/Codec2-mod-neural" CACHE PATH "Codec2-mod-neural source tree (optional)")
+set(C2MOD_DIR "${C2NEURAL_DIR}/../Codec2-mod" CACHE PATH "Codec2-mod source tree (needed with Codec2-mod-neural)")
+if(EXISTS "${C2NEURAL_DIR}/include/c2fargan.h" AND EXISTS "${C2MOD_DIR}/inc/codec2_mod.h")
+    message(STATUS "neural receive voice: ${C2NEURAL_DIR}")
+    file(GLOB C2MOD_SRC "${C2MOD_DIR}/src/*.c")
+    set(OPUS "${C2NEURAL_DIR}/third_party/opus")
+    add_library(c2f_obj OBJECT ${C2MOD_SRC} "${C2NEURAL_DIR}/src/c2fargan.c" "${C2NEURAL_DIR}/src/c2f_features.c"
+                "${C2NEURAL_DIR}/model/fargan_data.c" "${OPUS}/dnn/fargan.c" "${OPUS}/dnn/nnet.c"
+                "${OPUS}/dnn/nnet_default.c" "${OPUS}/dnn/parse_lpcnet_weights.c")
+    target_include_directories(c2f_obj PRIVATE "${C2MOD_DIR}/inc" "${C2NEURAL_DIR}/include" "${C2NEURAL_DIR}/src"
+                               "${C2NEURAL_DIR}/model" "${OPUS}" "${OPUS}/dnn" "${OPUS}/celt" "${OPUS}/include")
+    target_compile_definitions(c2f_obj PRIVATE SUPPRESS_PERF_WARNINGS)   # plain x86-64 (no AVX2): runs on any PC
+    set(C2F_O "${CMAKE_CURRENT_BINARY_DIR}/c2fargan_private.o")
+    add_custom_command(OUTPUT "${C2F_O}"
+                       COMMAND "${CMAKE_LINKER}" -r -o "${C2F_O}.tmp" "$<TARGET_OBJECTS:c2f_obj>"
+                       COMMAND "${CMAKE_OBJCOPY}" -w "--keep-global-symbol=c2f_*" "${C2F_O}.tmp" "${C2F_O}"
+                       DEPENDS c2f_obj "$<TARGET_OBJECTS:c2f_obj>" COMMAND_EXPAND_LISTS VERBATIM)
+    set_source_files_properties("${C2F_O}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+    target_sources(m17_core PRIVATE "${C2F_O}")
+    set_source_files_properties(neural_rx.c PROPERTIES INCLUDE_DIRECTORIES "${C2NEURAL_DIR}/include"
+                                COMPILE_DEFINITIONS M17_NEURAL)
+else()
+    message(STATUS "neural receive voice: off (Codec2-mod-neural and Codec2-mod not found, see C2NEURAL_DIR)")
+endif()
 
 add_executable(m17_cli m17_cli.c)
 target_link_libraries(m17_cli PRIVATE m17_core)

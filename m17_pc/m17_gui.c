@@ -30,7 +30,7 @@
 
 enum {
     ID_FILTER = 100, ID_REFL, ID_HOST, ID_PORT, ID_MODULE, ID_CALL, ID_DEST, ID_MIC, ID_SPK, ID_SAVE, ID_CONNECT, ID_PTT,
-    ID_STATUS, ID_RXINFO, ID_HEARD, ID_LOG, ID_PARROT, ID_ADD, ID_DEL, ID_MODE, ID_RADIOSET, ID_HINT,
+    ID_STATUS, ID_RXINFO, ID_HEARD, ID_LOG, ID_PARROT, ID_ADD, ID_DEL, ID_MODE, ID_RADIOSET, ID_HINT, ID_NEURAL,
     ID_TIMER = 1, WM_LOGLINE = WM_APP + 1
 };
 #define ID_FIRST ID_FILTER
@@ -916,6 +916,7 @@ static void load_settings(void)
     dev_list(ID_MIC, DEV_MIC, dev_get(L"m17_pc", L"mic", DEV_MIC));
     dev_list(ID_SPK, DEV_SPK, dev_get(L"m17_pc", L"spk", DEV_SPK));
     tg_set(ctl(ID_SAVE), GetPrivateProfileIntW(L"m17_pc", L"save_rx", 0, s_ini) != 0);
+    tg_set(ctl(ID_NEURAL), me_neural_available() && GetPrivateProfileIntW(L"m17_pc", L"neural_rx", 1, s_ini) != 0);
     int md = GetPrivateProfileIntW(L"m17_pc", L"mode", 0, s_ini);
     SendMessageW(ctl(ID_MODE), CB_SETCURSEL, (WPARAM)(md >= 0 && md <= 2 ? md : 0), 0);
 }
@@ -933,6 +934,9 @@ static void save_settings(void)
     dev_put(L"m17_pc", L"spk", DEV_SPK, (int)SendMessageW(ctl(ID_SPK), CB_GETCURSEL, 0, 0) - 1);
     WritePrivateProfileStringW(L"m17_pc", L"save_rx",
                                tg_get(ctl(ID_SAVE)) ? L"1" : L"0", s_ini);
+    if (me_neural_available()) {
+        WritePrivateProfileStringW(L"m17_pc", L"neural_rx", tg_get(ctl(ID_NEURAL)) ? L"1" : L"0", s_ini);
+    }
     wchar_t ms[4];
     swprintf(ms, 4, L"%d", mode_sel());
     WritePrivateProfileStringW(L"m17_pc", L"mode", ms, s_ini);
@@ -1682,6 +1686,7 @@ static void do_connect(void)
     c.spk_device = (int)SendMessageW(ctl(ID_SPK), CB_GETCURSEL, 0, 0) - 1;
     c.tx_gain_db = (float)GetPrivateProfileIntW(L"m17_pc", L"tx_gain_db", 0, s_ini);   /* gains: only in the ini */
     c.rx_gain_db = (float)GetPrivateProfileIntW(L"m17_pc", L"rx_gain_db", 0, s_ini);
+    c.neural = tg_get(ctl(ID_NEURAL));
     if (tg_get(ctl(ID_SAVE))) {
         wchar_t d[MAX_PATH];
         swprintf(d, MAX_PATH, L"%ls\\recordings", s_dir);
@@ -2270,7 +2275,12 @@ static void create_main(void)
     HWND st = add(L"STATIC", L"未接続", SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 358, 528, 300, 26, ID_STATUS);
     SendMessageW(st, WM_SETFONT, (WPARAM)s_big, TRUE);
     note(L"", 358, 558, 300, 34, ID_RXINFO);
-    toggle(ID_SAVE, L"受信した通話を recordings に保存", 676, 540, 266);
+    toggle(ID_SAVE, L"受信した通話を recordings に保存", 676, 534, 266);
+    HWND nn = toggle(ID_NEURAL, L"ニューラル音声で受信（FARGAN）", 676, 564, 266);   /* switchable during a call */
+    if (!me_neural_available()) {
+        SetWindowTextW(nn, L"ニューラル音声（このビルドにはありません）");
+        EnableWindow(nn, FALSE);
+    }
 }
 
 static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
@@ -2308,6 +2318,10 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         case ID_RADIOSET:
             radio_settings();
+            return 0;
+        case ID_NEURAL:                          /* the switch has flipped already (theme_message) */
+            me_set_neural(tg_get(ctl(ID_NEURAL)));
+            append_logw(tg_get(ctl(ID_NEURAL)) ? L"受信音声: ニューラル（FARGAN）" : L"受信音声: 従来の Codec 2");
             return 0;
         }
         break;

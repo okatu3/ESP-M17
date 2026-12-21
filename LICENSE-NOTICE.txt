@@ -5,4 +5,10 @@ Codec 2 (built separately and linked statically by m17_pc, m17_modem and taikou-
   License: LGPL-2.1 (full text: m17_pc/LICENSE-codec2.txt).
   When you distribute a binary, include this notice and where to get the Codec 2 source.
 
+Neural receive voice in m17_pc (optional, built only when the sources are found; linked statically):
+  https://github.com/M17-Project/Codec2-mod          License: LGPL-2.1
+  https://github.com/M17-Project/Codec2-mod-neural   License: LGPL-2.1
+  The FARGAN runtime inside Codec2-mod-neural (third_party/opus) is BSD-3-Clause,
+  Copyright Xiph.Org Foundation and contributors (full text: m17_pc/LICENSE-opus.txt).
+
 M17 protocol specification: https://spec.m17project.org/
